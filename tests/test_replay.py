@@ -1,0 +1,139 @@
+import csv
+import io
+from datetime import UTC, datetime, timedelta
+from zipfile import ZipFile
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.drive_copilot.data import ROOT, Store, parse_time
+from backend.drive_copilot.main import create_app
+from backend.drive_copilot.rules import Rules
+from backend.drive_copilot.simulator import LOG_FIELDS, Replay
+
+
+@pytest.fixture
+def client(tmp_path):
+    with TestClient(create_app(tmp_path / "test.sqlite")) as test_client:
+        yield test_client
+
+
+@pytest.fixture
+def replay(tmp_path):
+    store = Store(tmp_path / "replay.sqlite")
+    store.import_data(ROOT / "data" / "demo", "Sample", demo=True)
+    return Replay(store, Rules(), "one", store.select_shift("demo", "101"))
+
+
+def at(replay, offset):
+    replay.now = replay.start + timedelta(seconds=offset)
+    replay.tick()
+
+
+def test_recommendation_uses_visible_orders_and_published_demand(replay):
+    initial = replay.state({})
+    assert initial["recommendation"]["order_id"] == "1247"
+    assert {row["order_id"] for row in initial["orders"]} == {"1247", "1248", "1249"}
+    assert all(0 <= row["score"] <= 100 for row in initial["orders"])
+    assert initial["stats"]["earnings"] is None
+    assert all(parse_time(row["slot_start"]) + timedelta(minutes=15) <= replay.now for row in initial["demand"])
+    assert initial["recommendation"]["bid_probability"] is not None
+    at(replay, 14)
+    assert replay.visible["1250"]["source"] == "smartnotif"
+    at(replay, 22)
+    assert "1250" not in replay.visible
+    at(replay, 35)
+    assert "1247" not in replay.visible
+
+
+def test_earnings_only_for_matching_completed_historical_bid(replay):
+    replay.command({"action": "accept"}, "бери", "1247", None)
+    at(replay, 707)
+    assert replay.stats()["earnings"] is None
+    at(replay, 708)
+    assert replay.stats()["earnings"] == 540
+    replay.restart()
+    replay.command({"action": "bid", "value": 555}, "ставь 555", "1247", None)
+    at(replay, 708)
+    assert replay.stats()["earnings"] is None
+
+
+def test_check_prevents_expired_speech_and_repeat_recommendation(replay):
+    replay.playback("play", None)
+    replay.tick()
+    first = next(iter(replay.pending))
+    assert replay.check_speech(first)
+    assert replay.start_speech(first, datetime.now(UTC))
+    assert not replay.check_speech(first)
+    assert "1247" in replay.announced
+    replay.playback("pause", None)
+    at(replay, 14)
+    reply = replay.command({"action": "repeat"}, "повтори заказ", "1250", None)["speech"]
+    at(replay, 22)
+    assert not replay.check_speech(reply["id"])
+
+
+def test_command_filter_persistence_and_official_csv(client):
+    assert client.get("/api/state").status_code == 200
+    assert client.post("/api/profile", json={"cost_per_km": 17}).json()["profile"]["cost_per_km"] == 17
+    rt = datetime.now(UTC)
+    body = {"text": "только от 300 рублей и не дальше 3 км до подачи", "real_ts": rt.isoformat()}
+    speech = client.post("/api/command", json=body).json()["speech"]
+    key = speech["id"]
+    assert client.post(f"/api/speech/{key}/check").json() == {"valid": True}
+    assert client.post(f"/api/speech/{key}/start", json={"real_ts": (rt + timedelta(milliseconds=135)).isoformat()}).json() == {"recorded": True}
+    assert client.post("/api/command", json={"text": "где больше заказов?"}).status_code == 200
+    with client.websocket_connect("/api/ws") as ws:
+        state = ws.receive_json()
+    assert state["profile"]["min_fare"] == 300
+    assert state["profile"]["max_pickup_km"] == 3
+    assert state["stats"]["median_voice_ms"] == 135
+    response = client.get("/api/log.csv")
+    assert response.status_code == 200
+    assert response.headers["content-disposition"] == 'attachment; filename="log.csv"'
+    rows = list(csv.reader(io.StringIO(response.text)))
+    assert tuple(rows[0]) == LOG_FIELDS
+    assert [(row[1], row[3]) for row in rows[1:]] == [("driver", "command"), ("assistant", "info")]
+    assert all(datetime.fromisoformat(row[6]) for row in rows[1:])
+    restarted = client.post("/api/playback", json={"action": "restart"}).json()
+    assert restarted["history"] == []
+    assert restarted["profile"]["min_fare"] == 300
+
+
+def test_final_archive_without_outcomes_and_unseen_shift(client):
+    source = ROOT / "data" / "demo"
+    buf = io.BytesIO()
+    with ZipFile(buf, "w") as output:
+        for fname in ("feed_snapshots", "smart_notifications", "orders"):
+            with (source / f"{fname}.csv").open(encoding="utf-8", newline="") as stream:
+                reader = csv.DictReader(stream)
+                fields = [key for key in reader.fieldnames
+                          if key not in {"reaction_ts", "status", "final_price", "cancel_ts"}]
+                csv_out = io.StringIO()
+                writer = csv.DictWriter(csv_out, fields, extrasaction="ignore")
+                writer.writeheader()
+                for row in reader:
+                    if "shift_id" in row:
+                        row["shift_id"] = "999"
+                    writer.writerow(row)
+                output.writestr(f"final/{fname}.csv", csv_out.getvalue())
+    resp = client.post("/api/import", files={"file": ("final.zip", buf.getvalue(), "application/zip")})
+    assert resp.status_code == 200, resp.text
+    result = resp.json()
+    assert [r["shift_id"] for r in result["shifts"]] == ["999"]
+    state = client.post("/api/shift", json={"dataset": result["dataset"], "shift_id": "999"}).json()
+    assert state["shift"]["has_bids"] is False
+    assert state["recommendation"]["order_id"] == "1247"
+    assert state["recommendation"]["bid_probability"] is None
+    assert state["stats"]["earnings"] is None
+    assert all(not {"final_price", "status", "cancel_ts"} & row.keys() for row in state["orders"])
+
+
+def test_invalid_archive_rolls_back(client):
+    invalid = io.BytesIO()
+    with ZipFile(invalid, "w") as output:
+        output.writestr("feed_snapshots.csv", "shift_id\n123\n")
+        output.writestr("orders.csv", "order_id\n456\n")
+    result = client.post("/api/import", files={"file": ("bad.zip", invalid.getvalue(), "application/zip")})
+    assert result.status_code == 422
+    assert len(client.get("/api/shifts").json()["shifts"]) == 1

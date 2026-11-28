@@ -1,0 +1,106 @@
+import asyncio
+import io
+import json
+import wave
+
+import httpx
+import pytest
+
+from backend.drive_copilot import ai
+from backend.drive_copilot.commands import parse_command, validate_command
+
+
+@pytest.mark.parametrize(('text', 'expected'), [
+    ('Бери.', {'action': 'accept'}),
+    ('Пропусти.', {'action': 'skip'}),
+    ('Ставь 400.', {'action': 'bid', 'value': 400}),
+    ('Ставь четыреста пятьдесят рублей.', {'action': 'bid', 'value': 450}),
+    ('Только от 300 рублей.', {'action': 'min_fare', 'value': 300}),
+    ('Не дальше трёх километров.', {'action': 'max_pickup_km', 'value': 3}),
+    ('Не дальше полутора километров.', {'action': 'max_pickup_km', 'value': 1.5}),
+    ('Подача до 2,5 км.', {'action': 'max_pickup_km', 'value': 2.5}),
+    ('Только от 300 рублей и не дальше 3 км до подачи', {'action': 'set_filters', 'min_fare': 300, 'max_pickup_km': 3}),
+    ('В область не беру.', {'action': 'exclude_zone', 'value': 'outskirts'}),
+    ('В зону 12 не еду', {'action': 'exclude_zone', 'value': 12}),
+    ('Сбрось фильтры.', {'action': 'reset_filters'}),
+    ('Сколько я сегодня заработал?', {'action': 'earnings'}),
+    ('Где сейчас больше заказов?', {'action': 'demand'}),
+    ('Повтори заказ.', {'action': 'repeat'}),
+    ('Помолчи пять минут.', {'action': 'mute', 'value': 5}),
+    ('Почему такой заказ?', {'action': 'explain'}),
+    ('Бери заказ A-1.', {'action': 'accept', 'order_id': 'A-1'}),
+    ('Ставь 430 на заказ R-3', {'action': 'bid', 'value': 430, 'order_id': 'R-3'}),
+    ('Не ставь 450.', None),
+    ('Ставь 450 или 500', None),
+    ('Ставь -400', None),
+    ('Только от 300 рублей и неполное условие', None),
+])
+def test_russian_command(text, expected):
+    assert parse_command(text) == expected
+
+
+def test_command_validation():
+    assert validate_command({'action': 'bid', 'value': False}) is None
+    assert validate_command({'action': 'earnings', 'order_id': '1'}) is None
+    assert validate_command({'action': 'delete_shift'}) is None
+    assert validate_command({'action': 'set_filters', 'min_fare': 300, 'max_pickup_km': -1}) is None
+
+
+def tool_response(action, **arguments):
+    return {'choices': [{'message': {'content': None, 'tool_calls': [{
+        'function': {'name': 'driver_command', 'arguments': json.dumps({'action': action, **arguments})},
+    }]}}]}
+
+
+def test_llm_tool_values_must_be_grounded():
+    order = {'active_orders': [{'order_id': 'A-1'}]}
+    assert ai._tool_result(tool_response('bid', value=450, order_id='A-1'), 'Ставь 450 на заказ A-1.', order) == {
+        'action': 'bid', 'value': 450, 'order_id': 'A-1',
+    }
+    with pytest.raises(ValueError):
+        ai._tool_result(tool_response('bid', value=451), 'Ставь 450.', order)
+    with pytest.raises(ValueError):
+        ai._tool_result(tool_response('bid', value=450), 'Ставь -450.', order)
+    with pytest.raises(ValueError):
+        ai._tool_result(tool_response('accept', order_id='A-2'), 'Бери заказ A-2.', order)
+
+
+def test_llm_falls_back_on_invalid_tool_arguments(monkeypatch):
+    calls = []
+
+    def reply(request):
+        host = request.url.host
+        calls.append(host)
+        payload = json.loads(request.content)
+        state = json.loads(payload['messages'][1]['content'])['state']
+        assert state == {'zone': 4, 'recent_dialogue': [{'speaker': 'driver', 'text': 'Где спрос?'}]}
+        return httpx.Response(200, json=tool_response('bid', value=450 if host == 'api.groq.com' else 500))
+
+    monkeypatch.setenv('GROQ_API_KEY', 'test-only')
+    monkeypatch.setenv('OPENROUTER_API_KEY', 'test-only')
+    monkeypatch.setenv('OPENROUTER_MODEL', 'openrouter/free')
+    monkeypatch.delenv('OLLAMA_MODEL', raising=False)
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
+            monkeypatch.setattr(ai, '_client', lambda **_: client)
+            result = await ai.resolve_command('Ставку предлагаю в пятьсот рублей.', {
+                'zone': 4,
+                'recent_dialogue': [{'speaker': 'driver', 'text': 'Где спрос?'}],
+                'future_orders': [{'order_id': 'secret'}],
+            })
+            assert result == {'action': 'bid', 'value': 500}
+
+    asyncio.run(run())
+    assert calls == ['api.groq.com', 'openrouter.ai']
+
+
+def test_local_stt_wave_validation():
+    stream = io.BytesIO()
+    with wave.open(stream, 'wb') as wav:
+        wav.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
+        wav.writeframes(b'\x01\x00' * 1600)
+    assert ai._pcm_wav(stream.getvalue()) == (16000, b'\x01\x00' * 1600)
+    with pytest.raises(ai.VoiceError) as error:
+        ai._pcm_wav(b'RIFF truncated WAV')
+    assert error.value.status_code == 400
