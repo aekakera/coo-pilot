@@ -1,0 +1,5 @@
+-r requirements.txt
+sherpa-onnx>=1.12,<2
+numpy>=1.26,<3
+vosk>=0.3.45,<1
+piper-tts>=1.5,<2

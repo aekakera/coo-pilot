@@ -1,0 +1,13 @@
+node_modules
+frontend/dist
+.venv
+.tools
+.runtime
+.git
+.env*
+*.pdf
+*.zip
+**/__pycache__
+**/.pytest_cache
+data/*
+!data/demo/

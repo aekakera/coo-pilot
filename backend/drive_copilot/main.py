@@ -50,7 +50,7 @@ class Preferences(BaseModel):
     ui_lang: Literal["ru", "sah"] | None = None
     stt_lang: Literal["ru", "sah", "mixed"] | None = None
     tts_lang: Literal["ru", "sah"] | None = None
-    stt_provider: Literal["auto", "browser", "groq", "vosk", "sakha", "server"] | None = None
+    stt_provider: Literal["auto", "browser", "groq", "vosk", "zipformer", "sakha", "server"] | None = None
 
 
 class Command(BaseModel):
@@ -224,7 +224,7 @@ def create_app(location: Path | None = None):
     @app.post("/api/transcribe")
     async def transcribe(
         file: UploadFile = File(...), lang: Literal["ru", "sah", "mixed"] = Form("ru"),
-        provider: Literal["auto", "groq", "vosk", "sakha", "server"] = Form("auto"),
+        provider: Literal["auto", "groq", "vosk", "zipformer", "sakha", "server"] = Form("auto"),
     ):
         cap = 4_000_000
         audio = await file.read(cap + 1)

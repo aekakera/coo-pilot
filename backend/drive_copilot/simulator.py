@@ -189,8 +189,9 @@ class Replay:
             "order_id": order["order_id"] if order else order_id,
             "expires_at": order.get("expires_at") if order else None,
             "requires_order": order is not None,
+            "quote": self.quote(order) if order else None,
             "proactive": proactive, "driver_end": driver_end,
-            "deadline": time.monotonic() + (4 if proactive else 15), "checked": None,
+            "deadline": time.monotonic() + (4 if proactive else 15), "checked": None, "display_seq": None,
         }
         self.pending[key] = item
         return self.public_speech(item)
@@ -199,12 +200,18 @@ class Replay:
     def public_speech(item):
         return {k: item[k] for k in ("id", "text", "order_id", "action", "expires_at")}
 
+    @staticmethod
+    def quote(order):
+        return tuple(order[field] for field in ("price", "pickup_m", "bid", "source"))
+
     def speech_valid(self, item):
         if time.monotonic() >= item["deadline"]:
             return False
         if item["requires_order"]:
             order_id = item["order_id"]
             if order_id not in self.visible or order_id in self.decisions or order_id in self.dismissed:
+                return False
+            if self.quote(self.visible[order_id]) != item["quote"]:
                 return False
             if item["expires_at"] and self.now >= parse_time(item["expires_at"]):
                 return False
@@ -231,7 +238,8 @@ class Replay:
             self.announced.add(item["order_id"])
             self.last_proactive = time.monotonic()
         self.tick()
-        self.log("assistant", item["action"], item["text"], item["order_id"], item["bid"], at)
+        self.log("assistant", item["action"], item["text"], item["order_id"], item["bid"], at,
+                 replace=item["display_seq"])
         if item["requires_order"]:
             self.last_spoken_order = item["order_id"]
         if item["driver_end"] is not None:
@@ -240,25 +248,31 @@ class Replay:
                 self.latencies.append(round(delay * 1000))
         return True
 
-    def log(self, speaker, action, text, order_id=None, bid=None, actual=None):
+    def log(self, speaker, action, text, order_id=None, bid=None, actual=None, *, replace=None):
         now = self.now
         if self.playing and actual is not None and self.anchor_real <= actual:
             now = min(self.end, self.anchor_sim + (actual - self.anchor_real) * self.speed)
         event = dict(ts=stamp(now), speaker=speaker, order_id=order_id, action=action, bid=bid, text=text,
                      real_ts=real_stamp(actual), spoken=actual is not None)
+        sequence = len(self.history) if replace is None else replace
         with self.store.connect() as db:
-            db.execute("INSERT INTO events VALUES (?,?,?)", (self.run_id, len(self.history), json.dumps(event, ensure_ascii=False)))
-        self.history.append(event)
+            db.execute("INSERT OR REPLACE INTO events VALUES (?,?,?)", (self.run_id, sequence, json.dumps(event, ensure_ascii=False)))
+        if replace is None:
+            self.history.append(event)
+        else:
+            self.history[replace] = event
+        return sequence
 
     def csv_log(self):
         stream = io.StringIO(newline="")
         writer = csv.DictWriter(stream, fieldnames=LOG_FIELDS, extrasaction="ignore")
         writer.writeheader()
         with self.store.connect() as db:
-            for row in db.execute("SELECT data FROM events WHERE run_id=? ORDER BY seq", (self.run_id,)):
-                event = json.loads(row["data"])
-                if event["spoken"]:
-                    writer.writerow(event)
+            events = [json.loads(row["data"]) for row in db.execute(
+                "SELECT data FROM events WHERE run_id=? ORDER BY seq", (self.run_id,),
+            )]
+            for event in sorted((e for e in events if e["spoken"]), key=lambda e: e["real_ts"]):
+                writer.writerow(event)
         return stream.getvalue()
 
     def stats(self):
@@ -342,8 +356,9 @@ class Replay:
             answer = "Скажите «бери», «пропусти», «ставь 400» или «где больше заказов»."
         else:
             answer = "Команда не распознана."
-        self.log("assistant", "info", answer, linked)
+        seq = self.log("assistant", "info", answer, linked)
         speech = self.queue_speech(answer, order=detail, order_id=linked, driver_end=driver_end)
+        self.pending[speech["id"]]["display_seq"] = seq
         return {"text": answer, "speech": speech}
 
     def command_order(self):

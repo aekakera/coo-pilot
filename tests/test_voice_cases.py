@@ -23,6 +23,7 @@ from backend.drive_copilot.commands import parse_command, validate_command
     ('В область не беру.', {'action': 'exclude_zone', 'value': 'outskirts'}),
     ('В зону 12 не еду', {'action': 'exclude_zone', 'value': 12}),
     ('Сбрось фильтры.', {'action': 'reset_filters'}),
+    ('Сбросить фильтры.', {'action': 'reset_filters'}),
     ('Сколько я сегодня заработал?', {'action': 'earnings'}),
     ('Где сейчас больше заказов?', {'action': 'demand'}),
     ('Повтори заказ.', {'action': 'repeat'}),
