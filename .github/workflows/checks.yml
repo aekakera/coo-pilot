@@ -41,5 +41,6 @@ jobs:
       - run: docker build -t drive-copilot:ci .
       - run: |
           docker run --name drive-copilot-ci -d -p 127.0.0.1:18000:8000 drive-copilot:ci
-          curl --fail --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:18000/api/state
-          curl --fail http://127.0.0.1:18000/
+          curl --silent --show-error --fail --retry 15 --retry-all-errors --retry-delay 1 --output /dev/null \
+            http://127.0.0.1:18000/api/state || { docker logs drive-copilot-ci; exit 1; }
+          curl --silent --show-error --fail --output /dev/null http://127.0.0.1:18000/
