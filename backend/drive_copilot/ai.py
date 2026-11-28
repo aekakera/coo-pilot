@@ -118,7 +118,14 @@ def provider_status() -> dict:
 def _llm_providers():
     if local_model := os.getenv('OLLAMA_MODEL'):
         url = os.getenv('OLLAMA_URL', 'http://127.0.0.1:11434').rstrip('/')
-        yield 'ollama', url if url.endswith('/v1') else url + '/v1', local_model, os.getenv('OLLAMA_API_KEY', '')
+        key = os.getenv('OLLAMA_API_KEY', '')
+        key_file = os.getenv('OLLAMA_API_KEY_FILE')
+        if key_file and not key:
+            try:
+                key = Path(key_file).read_text(encoding='utf-8').strip()
+            except OSError:
+                LOGGER.info('Local LLM key file unavailable')
+        yield 'ollama', url if url.endswith('/v1') else url + '/v1', local_model, key
     if key := os.getenv('GROQ_API_KEY'):
         yield 'groq', GROQ_URL, os.getenv('GROQ_LLM_MODEL', 'openai/gpt-oss-20b'), key
     if key := os.getenv('OPENROUTER_API_KEY'):

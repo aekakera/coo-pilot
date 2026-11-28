@@ -36,6 +36,6 @@
 ts,speaker,order_id,action,bid,text,real_ts
 ```
 
-Проверки запускаются командой `python -m pytest -q` в окружении с `requirements-dev.txt`. GitHub Actions проверяет backend и сборку React. Технологические решения и ссылки на документацию находятся в [research/technology.md](research/technology.md).
+Проверки запускаются командой `python -m pytest -q` в окружении с `requirements-dev.txt`. GitHub Actions проверяет backend, сборку React и запуск контейнера. [Замеры и ограничения](research/verification.md) · [Технологические решения](research/technology.md)
 
 Материалы организаторов и исходные CSV отсутствуют в Git. В [data/demo](data/demo) хранится самостоятельно собранный синтетический набор по схеме организаторов. [Материалы кейса на Drive](https://drive.google.com/drive/folders/1omSyg5hPc30ifMNjEi3HAPYU2rQhMc0-)
