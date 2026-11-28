@@ -1,5 +1,3 @@
-import type { VoiceLanguage } from './voice'
-
 export interface Shift {
   shift_id: string
   driver_id: string
@@ -45,9 +43,6 @@ export interface Profile {
   max_pickup_km: number | null
   excluded_zones: string[]
   cost_per_km: number
-  ui_lang: string
-  stt_lang: VoiceLanguage
-  tts_lang: VoiceLanguage
   stt_provider: string
 }
 
@@ -93,7 +88,6 @@ export interface State {
   diagnostics: {llm: string[]; stt: string[]; languages: string[]; tts?: string[]}
   speech: Speech[]
   muted_until: string | null
-  ui_strings?: Record<string, string>
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {

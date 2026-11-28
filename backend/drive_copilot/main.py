@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import ai
-from .commands import load_locale_dictionary, parse_command
+from .commands import normalize_command, parse_command
 from .data import ROOT, DatasetError, Store
 from .rules import Rules
 from .simulator import Replay, real_time
@@ -47,10 +47,7 @@ class Preferences(BaseModel):
     max_pickup_km: float | None = Field(default=None, ge=0.1, le=100)
     excluded_zones: list[str] | None = Field(default=None, max_length=100)
     cost_per_km: float | None = Field(default=None, ge=0, le=200)
-    ui_lang: Literal["ru", "sah"] | None = None
-    stt_lang: Literal["ru", "sah", "mixed"] | None = None
-    tts_lang: Literal["ru", "sah"] | None = None
-    stt_provider: Literal["auto", "browser", "groq", "vosk", "zipformer", "sakha", "server"] | None = None
+    stt_provider: Literal["auto", "browser", "groq", "vosk", "zipformer", "server"] | None = None
 
 
 class Command(BaseModel):
@@ -65,7 +62,7 @@ class SpeechStart(BaseModel):
 
 class Synthesis(BaseModel):
     text: str = Field(min_length=1, max_length=180)
-    lang: Literal["ru", "sah"] = "ru"
+    lang: Literal["ru"] = "ru"
 
 
 def validate_real(value):
@@ -85,11 +82,6 @@ def create_app(location: Path | None = None):
         app.state.store.import_data(ROOT / "data" / "demo", "Демонстрационная смена", demo=True)
         app.state.rules = Rules()
         app.state.diagnostics = ai.provider_status()
-        ui_dictionary = os.getenv("SAKHA_UI_PATH", "")
-        app.state.sakha_ui = {
-            key: value for key, value in (load_locale_dictionary(ui_dictionary) if ui_dictionary else {}).items()
-            if isinstance(key, str) and isinstance(value, str) and len(value) <= 160
-        }
         warmup = asyncio.create_task(ai.prewarm())
         try:
             yield
@@ -114,9 +106,7 @@ def create_app(location: Path | None = None):
         return sessions[key]
 
     def project(replay):
-        return replay.state(app.state.diagnostics) | {
-            "ui_strings": app.state.sakha_ui if replay.profile.ui_lang == "sah" else {},
-        }
+        return replay.state(app.state.diagnostics)
 
     @app.get("/api/health")
     def health():
@@ -188,9 +178,11 @@ def create_app(location: Path | None = None):
         driver_end = validate_real(cmd.real_ts)
         with lock:
             replay = replay_for(request, response)
-            intent = parse_command(text, replay.profile.stt_lang)
+            intent = parse_command(text)
             if intent:
                 return replay.command(intent, text, cmd.order_id, driver_end)
+            if driver_end and (len(text.split()) == 1 or re.search(r"\b(?:не сказал[аи]?|не (?:по)?ставь?)\b", normalize_command(text))):
+                return replay.command(None, text, cmd.order_id, driver_end)
             run_id = replay.run_id
             context = replay.command_context()
             focus = replay.command_order()
@@ -223,8 +215,8 @@ def create_app(location: Path | None = None):
 
     @app.post("/api/transcribe")
     async def transcribe(
-        file: UploadFile = File(...), lang: Literal["ru", "sah", "mixed"] = Form("ru"),
-        provider: Literal["auto", "groq", "vosk", "zipformer", "sakha", "server"] = Form("auto"),
+        file: UploadFile = File(...), lang: Literal["ru"] = Form("ru"),
+        provider: Literal["auto", "groq", "vosk", "zipformer", "server"] = Form("auto"),
     ):
         cap = 4_000_000
         audio = await file.read(cap + 1)

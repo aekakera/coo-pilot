@@ -15,9 +15,6 @@ class Profile:
     max_pickup_km: float | None = None
     excluded_zones: list[str] = field(default_factory=list)
     cost_per_km: float = 14
-    ui_lang: str = "ru"
-    stt_lang: str = "ru"
-    tts_lang: str = "ru"
     stt_provider: str = "auto"
 
     def export(self):

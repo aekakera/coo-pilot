@@ -1,5 +1,6 @@
 import csv
 import io
+import json
 from datetime import UTC, datetime, timedelta
 from zipfile import ZipFile
 
@@ -28,6 +29,18 @@ def replay(tmp_path):
 def at(replay, offset):
     replay.now = replay.start + timedelta(seconds=offset)
     replay.tick()
+
+
+def test_legacy_language_preferences_keep_driver_filters(replay):
+    with replay.store.connect() as db:
+        db.execute("INSERT INTO profiles VALUES (?,?)", (replay.session_id, json.dumps({
+            "ui_lang": "sah", "stt_lang": "mixed", "tts_lang": "sah",
+            "stt_provider": "sakha", "min_fare": 450,
+        })))
+    profile = replay.load_profile().export()
+    assert profile["min_fare"] == 450
+    assert profile["stt_provider"] == "auto"
+    assert "stt_lang" not in profile
 
 
 def test_recommendation_uses_visible_orders_and_published_demand(replay):

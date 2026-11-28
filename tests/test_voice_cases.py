@@ -14,6 +14,8 @@ from backend.drive_copilot.commands import parse_command, validate_command
     ('Бери.', {'action': 'accept'}),
     ('Пропусти.', {'action': 'skip'}),
     ('Ставь 400.', {'action': 'bid', 'value': 400}),
+    ('став четыреста', {'action': 'bid', 'value': 400}),
+    ('не став четыреста', None),
     ('Ставь четыреста пятьдесят рублей.', {'action': 'bid', 'value': 450}),
     ('Только от 300 рублей.', {'action': 'min_fare', 'value': 300}),
     ('Не дальше трёх километров.', {'action': 'max_pickup_km', 'value': 3}),
@@ -105,3 +107,19 @@ def test_local_stt_wave_validation():
     with pytest.raises(ai.VoiceError) as error:
         ai._pcm_wav(b'RIFF truncated WAV')
     assert error.value.status_code == 400
+
+
+@pytest.mark.parametrize(('backup', 'expected'), [
+    ('где больше заказов', 'где больше заказов'),
+    ('ставь четыреста', 'не ставь четыреста рублей пока'),
+])
+def test_auto_stt_recovers_questions_without_changing_decisions(monkeypatch, backup, expected):
+    monkeypatch.setattr(ai, 'provider_status', lambda: {'stt': ['zipformer', 'vosk', 'groq']})
+    monkeypatch.setattr(ai, '_zipformer', lambda _: 'не ставь четыреста рублей пока')
+    monkeypatch.setattr(ai, '_vosk', lambda _: backup)
+
+    async def unexpected_cloud_call(*args):
+        pytest.fail('Local audio reached the cloud after a transcript was obtained.')
+
+    monkeypatch.setattr(ai, '_groq_stt', unexpected_cloud_call)
+    assert asyncio.run(ai.transcribe(b'wav')) == expected

@@ -45,7 +45,14 @@ class Replay:
     def load_profile(self):
         with self.store.connect() as db:
             row = db.execute("SELECT data FROM profiles WHERE session_id=?", (self.session_id,)).fetchone()
-        return Profile(**json.loads(row["data"])) if row else Profile()
+        profile = Profile()
+        if row is None:
+            return profile
+        saved = json.loads(row["data"])
+        settings = {name: saved[name] for name in profile.export() if name in saved}
+        if settings.get("stt_provider") == "sakha":
+            settings["stt_provider"] = "auto"
+        return Profile(**settings)
 
     def update_profile(self, patch):
         values = self.profile.export() | patch

@@ -4,11 +4,10 @@ import type { Demand, HistoryItem, Order, Profile, State } from './api'
 import { Icon } from './Icon'
 import type { IconName } from './Icon'
 import { browserRecognitionAvailable, microphoneAvailable, voiceAvailable } from './voice'
-import { useLabel } from './locale'
 
 const decimal = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
 const integer = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
-const providerNames: Record<string, string> = { zipformer: 'Zipformer (локально)', vosk: 'Vosk (локально)', groq: 'Groq Whisper', sakha: 'Sakha ASR (локально)' }
+const providerNames: Record<string, string> = { zipformer: 'Zipformer (локально)', vosk: 'Vosk (локально)', groq: 'Groq Whisper' }
 
 export const number = (value: number | null | undefined) => value == null ? '—' : decimal.format(value)
 export const money = (value: number | null | undefined) => value == null ? '—' : `${integer.format(value)} ₽`
@@ -34,36 +33,38 @@ type Command = (command: string, orderId?: string) => void
 export function Opportunity({ order, isRecommended, playing, progress, onCommand, busy, driver }: {
   order: Order | null; isRecommended: boolean; playing: boolean; progress: number; onCommand: Command; busy: boolean; driver: boolean;
 }) {
-  const t = useLabel()
   const [customBid, setCustomBid] = useState('')
   const [bidOpen, setBidOpen] = useState(false)
-  const label = progress >= 1 ? t('shift_finished', 'Смена завершена') : playing ? t('waiting_order', 'Ожидаем подходящий заказ') : t('shift_paused', 'Смена на паузе')
+  const label = progress >= 1 ? 'Смена завершена' : playing ? 'Ожидаем подходящий заказ' : 'Смена на паузе'
   return <section className="panel opportunity">
-    <header className="panel-head"><h2>{order && !isRecommended ? t('selected_order', 'Выбранный заказ') : t('recommendation', 'Рекомендация')}</h2>
-      {order ? <span className={`tag ${isRecommended ? 'highlight' : ''}`}>{isRecommended && <Icon name="bolt" size={13} />}№ {order.order_id}</span> : <span className="tag">{playing ? 'В СМЕНЕ' : 'ОЖИДАНИЕ'}</span>}
+    <header className="panel-head"><h2>{order && !isRecommended ? 'Выбранный заказ' : 'Советуем этот заказ'}</h2>
+      {order && <span className={`tag ${isRecommended ? 'highlight' : ''}`}>{isRecommended && <Icon name="bolt" size={13} />}№ {order.order_id}</span>}
     </header>
     {order ? <>
       <div className="offer-top">
-        <div className="offer-fare"><span>{t('trip_price', 'Цена поездки')}</span><strong>{money(order.price)}</strong></div>
+        <div className="offer-fare"><span>Цена пассажира</span><strong>{money(order.price)}</strong></div>
         {!driver && <div className="score" style={{ '--score': `${Math.min(100, Math.max(0, order.score))}%` } as CSSProperties}>
           <div><strong>{Math.round(order.score)}</strong><span>/100</span></div><small>Выгодность</small>
         </div>}
       </div>
-      <div className="offer-route"><span><i className="route-dot start" />{zoneName(order.from_zone)}</span><Icon name="arrow" size={16}/><span><i className="route-dot finish" />{zoneName(order.to_zone)}</span></div>
+      <div className="offer-route">
+        <span><i className="route-dot start" /><span><small>Откуда</small>{zoneName(order.from_zone)}</span></span>
+        <span><i className="route-dot finish" /><span><small>Куда</small>{zoneName(order.to_zone)}</span></span>
+      </div>
       <div className="offer-metrics">
-        <div><Icon name="pin" size={16}/><span>{t('pickup', 'Подача')}<strong>{km(order.pickup_m)}</strong></span></div>
-        <div><Icon name="route" size={16}/><span>{t('trip', 'Поездка')}<strong>{km(order.trip_distance_m)}</strong></span></div>
-        <div><Icon name="clock" size={16}/><span>{t('trip_time', 'В пути')}<strong>{duration(order.trip_duration_s)}</strong></span></div>
+        <div><Icon name="pin" size={16}/><span>Подача<strong>{km(order.pickup_m)}</strong></span></div>
+        <div><Icon name="route" size={16}/><span>Поездка<strong>{km(order.trip_distance_m)}</strong></span></div>
+        <div><Icon name="clock" size={16}/><span>В пути<strong>{duration(order.trip_duration_s)}</strong></span></div>
       </div>
       {!driver && <div className="offer-detail">
         {order.reasons.length > 0 && <p>{order.reasons.join(' · ')}</p>}
         {order.bid_probability != null && <div><span>Успех похожих ставок {Math.round(order.bid_probability * 100)}%</span></div>}
       </div>}
       {order.decision ? <p className="order-decision"><Icon name={order.decision === 'bid' ? 'check' : 'next'} size={16}/>{order.decision === 'bid' ? 'Ставка записана' : 'Заказ пропущен'}</p> : <div className="offer-actions">
-        <button className="button primary" disabled={busy} onClick={() => onCommand('Бери', order.order_id)}><Icon name="check" size={19} />{t('accept_order', 'Бери')}</button>
-        <button className="button secondary" disabled={busy} onClick={() => onCommand('Пропусти', order.order_id)}><Icon name="next" size={18}/>{t('skip_order', 'Пропусти')}</button>
-        {order.bid != null && <button className="button secondary" disabled={busy} onClick={() => onCommand(`Ставь ${order.bid}`, order.order_id)}>{money(order.bid)}<span className="button-note">{t('bid', 'Ставка')}</span></button>}
-        {!driver && <button className="button secondary" onClick={() => setBidOpen(value => !value)} aria-expanded={bidOpen}>{t('custom_bid', 'Своя ставка')}</button>}
+        <button className="button primary" disabled={busy} onClick={() => onCommand('Бери', order.order_id)}><Icon name="check" size={19} />Принять</button>
+        <button className="button secondary" disabled={busy} onClick={() => onCommand('Пропусти', order.order_id)}><Icon name="next" size={18}/>Пропустить</button>
+        {order.bid != null && order.bid !== order.price && <button className="button secondary" disabled={busy} onClick={() => onCommand(`Ставь ${order.bid}`, order.order_id)}>{money(order.bid)}<span className="button-note">Ставка</span></button>}
+        <button className="button secondary" onClick={() => setBidOpen(value => !value)} aria-expanded={bidOpen}>Своя ставка</button>
       </div>}
       {bidOpen && !order.decision && <form className="bid-form" onSubmit={event => { event.preventDefault(); onCommand(`Ставь ${customBid}`, order.order_id); setBidOpen(false) }}>
         <label htmlFor="bid-amount">Сумма ставки, ₽</label><input id="bid-amount" value={customBid} onChange={event => setCustomBid(event.target.value)} type="number" min="1" step="1" required /><button className="button secondary" disabled={busy}>Поставить</button>
@@ -143,21 +144,16 @@ export function Preferences({ profile, onSave, busy }: { profile: Profile; onSav
 
 export function AISettings({ state, onSave, busy }: { state: State; onSave: (profile: Partial<Profile>) => void; busy: boolean }) {
   const { profile, diagnostics } = state
-  const backends = diagnostics.stt.filter(provider => provider !== 'browser' && provider !== 'native')
-  const selectedProvider = backends.includes(profile.stt_provider) ? profile.stt_provider : backends.length && profile.stt_provider === 'auto' ? 'auto' : 'browser'
-  const yakutStt = backends.includes('sakha')
-  const yakutTts = diagnostics.tts?.includes('sah') || voiceAvailable('sah')
+  const backends = diagnostics.stt
+  const selectedProvider = backends.includes(profile.stt_provider) || profile.stt_provider === 'browser' ? profile.stt_provider : 'auto'
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
-    onSave({ ui_lang: String(form.get('ui_lang')), stt_provider: String(form.get('stt_provider')), stt_lang: form.get('stt_lang') as Profile['stt_lang'], tts_lang: form.get('tts_lang') as Profile['tts_lang'] })
+    onSave({ stt_provider: String(form.get('stt_provider')) })
   }
-  return <Section title="Язык и голос помощника"><form className="settings-form" onSubmit={save}>
-    <label>Язык интерфейса<select name="ui_lang" defaultValue={profile.ui_lang} aria-describedby="ui-lang-note"><option value="ru">Русский</option><option value="sah">Саха тыла · экспериментально</option></select></label>
-    <label>Распознавание<select name="stt_lang" defaultValue={profile.stt_lang}><option value="ru">Русский</option><option value="sah" disabled={!yakutStt}>Саха тыла · экспериментально</option><option value="mixed" disabled={!yakutStt}>Смешанная речь · экспериментально</option></select></label>
-    <label>Озвучивание<select name="tts_lang" defaultValue={profile.tts_lang}><option value="ru">Русский</option><option value="sah" disabled={!yakutTts}>Саха тыла · экспериментально</option></select></label>
-    <label>Движок распознавания<select name="stt_provider" defaultValue={selectedProvider}><option value="browser">Браузер</option>{backends.length > 0 && <option value="auto">Автовыбор на сервере</option>}{backends.map(provider => <option key={provider} value={provider}>{providerNames[provider] ?? provider}</option>)}</select></label>
-    <p id="ui-lang-note" className="settings-note">Якутский интерфейс использует проверенный словарь, если он подключён. Остальные подписи отображаются по-русски. Распознавание и озвучивание зависят от установленных моделей и голосов.</p>
+  return <Section title="Голос помощника"><form className="settings-form" onSubmit={save}>
+    <label>Распознавание речи<select name="stt_provider" defaultValue={selectedProvider}><option value="auto">Автоматически</option><option value="browser" disabled={!browserRecognitionAvailable()}>Распознавание в браузере</option>{backends.map(provider => <option key={provider} value={provider}>{providerNames[provider] ?? provider}</option>)}</select></label>
+    <p className="settings-note">Команды и ответы на русском. Нажмите микрофон и скажите «Прими заказ» или «Где больше заказов?».</p>
     <div className="settings-actions"><button className="button primary" disabled={busy}><Icon name="check" size={18}/>Сохранить</button></div>
   </form></Section>
 }
@@ -170,7 +166,7 @@ export function Diagnostics({ state, socket }: { state: State; socket: string })
     ['Распознавание на сервере', diagnostics.stt.map(provider => providerNames[provider] ?? provider).join(', ') || 'Не настроено'],
     ['Распознавание в браузере', browserRecognitionAvailable() ? 'Доступно' : 'Недоступно'],
     ['Микрофон', microphoneAvailable() ? 'Доступен с разрешения' : 'Недоступен'],
-    ['Озвучивание', [...(diagnostics.tts ?? []), ...(voiceAvailable(state.profile.tts_lang) ? ['Системный голос'] : [])].join(', ') || 'Голос не найден'],
+    ['Озвучивание', [...(diagnostics.tts ?? []), ...(voiceAvailable() ? ['Системный голос'] : [])].join(', ') || 'Голос не найден'],
   ]
   return <div className="page-columns"><Section title="Подключения"><dl className="diagnostics-list">{runtime.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl></Section>
     <Section title="Замеры этой смены"><div className="stats-strip diagnostics-stats"><Stat label="Команды" value={state.stats.commands}/><Stat label="Средняя длина ответа" value={number(state.stats.mean_words)} detail="слов"/><Stat label="Медиана голосового отклика" value={state.stats.median_voice_ms == null ? '—' : `${number(state.stats.median_voice_ms)} мс`} /></div><p className="diagnostic-note">Голосовой замер идёт от конца речи водителя до начала звучания ответа.</p></Section>

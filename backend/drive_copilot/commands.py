@@ -1,11 +1,7 @@
 """Parse high-frequency driver commands without a network or language model."""
 
-import json
 import math
-import os
 import re
-from functools import lru_cache
-from pathlib import Path
 
 
 NUMBER_WORDS = {
@@ -41,18 +37,18 @@ TARGETED_ACTIONS = {'accept', 'skip', 'bid', 'repeat', 'explain'}
 SIMPLE_PATTERNS = {
     'accept': r'(?:бери|беру|взять|возьми|принять|принимай|принимаю|прими|давай возьмем)(?: (?:этот )?заказ)?',
     'skip': r'(?:пропусти(?:ть)?|пропускай|отклони(?:ть)?|отклоняй|не бери(?: этот)?)(?: (?:этот )?заказ)?|дальше',
-    'reset_filters': r'(?:сбрось|сбросить|сними|снять|очисти(?:ть)?|убери|убрать|отключи(?:ть)?)(?: все)? (?:фильтры|ограничения)',
+    'reset_filters': r'(?:сбрось|сбросить|брось|сними|снять|очисти(?:ть)?|убери|убрать|отключи(?:ть)?)(?: все)? (?:фильтры|ограничения)',
     'earnings': r'сколько(?: я)?(?: сегодня| за смену| уже)? (?:заработал(?:а)?|дохода)(?: сегодня| за смену| уже)?|покажи (?:мой )?(?:доход|заработок)(?: за смену)?',
-    'demand': r'где(?: сейчас)? (?:больше(?: всего)? заказов|спрос выше|высокий спрос)|покажи (?:мне )?спрос',
+    'demand': r'где(?: сейчас| щас)? (?:больше(?: всего)? заказов|спрос выше|высокий спрос)|покажи (?:мне )?спрос',
     'repeat': r'(?:повтори|прочитай еще раз|озвучь еще раз)(?: (?:текущий |последний )?заказ)?|что за заказ',
     'explain': r'(?:объясни|почему рекомендуешь)(?: (?:этот )?заказ)?|почему (?:такой заказ|такая ставка|этот заказ|эта рекомендация)',
     'help': r'помощь|помоги|какие команды|что ты умеешь',
 }
 
 VALUE_PATTERNS = {
-    'bid': r'(?:по)?ставь(?: ставку)?(?: на| по)? (.+)|ставка(?: в)? (.+)',
+    'bid': r'(?:(?:по)?ставь?|сделай ставку|предложи)(?: ставку)?(?: на| по)? (.+)|ставка(?: в)? (.+)',
     'min_fare': r'(?:(?:только )(?:заказы )?от|цена от|минимум|не дешевле|дороже|не меньше) (.+?)(?: (?:рублей|рубля|рубль|руб|р))?',
-    'max_pickup_km': r'(?:не дальше|до|максимум) (.+?) (?:километр(?:ов|а)?|км)(?: до подачи)?|(?:подача|до подачи) (?:до|не дальше|максимум) (.+?)(?: (?:километр(?:ов|а)?|км))?',
+    'max_pickup_km': r'(?:не ?дальше|до|максимум) (.+?) (?:километр(?:ов|а)?|км)(?: до подачи)?|(?:подача|до подачи) (?:до|не ?дальше|максимум) (.+?)(?: (?:километр(?:ов|а)?|км))?',
     'mute': r'(?:помолчи|пауза голоса|замолчи|не говори|выключи голос)(?: на)? (.+?)(?: (?:минут(?:ы|у)?|мин))?',
 }
 
@@ -135,24 +131,19 @@ def validate_command(command: object) -> dict | None:
     return None
 
 
-def parse_command(text: str, lang: str = 'ru') -> dict | None:
+def parse_command(text: str) -> dict | None:
     normalized = normalize_command(text)
     if len(normalized) > 240:
         return None
-    if lang in {'sah', 'mixed'} and os.getenv('SAKHA_COMMANDS_PATH'):
-        phrases = load_locale_dictionary(os.environ['SAKHA_COMMANDS_PATH'])
-        match = validate_command(phrases.get(normalized))
-        if match:
-            return match
     targeted = re.fullmatch(r'(.+?)\s+(?:на\s+)?заказ\s+((?=[\w.-]*\d)\w[\w.-]{0,63})[!?.]*', text.strip(), re.I)
     if targeted:
-        action = parse_command(targeted[1], lang)
+        action = parse_command(targeted[1])
         if action:
             return validate_command({**action, 'order_id': targeted[2].rstrip('.')})
     for action, pattern in SIMPLE_PATTERNS.items():
         if re.fullmatch(pattern, normalized):
             return {'action': action}
-    if normalized in {'помолчи', 'замолчи', 'выключи голос'}:
+    if normalized in {'помолчи', 'замолчи', 'тише', 'выключи голос'}:
         return {'action': 'mute', 'value': 5}
     if re.fullmatch(r'(?:в область|за город)(?: я)? не (?:беру|поеду|еду)|(?:не (?:бери|беру|ехать|езжу)) (?:в область|за город)', normalized):
         return {'action': 'exclude_zone', 'value': 'outskirts'}
@@ -176,14 +167,3 @@ def _value_command(text: str) -> dict | None:
             amount = next(group for group in matched.groups() if group is not None)
             return validate_command({'action': action, 'value': parse_number(amount)})
     return None
-
-
-@lru_cache(maxsize=4)
-def load_locale_dictionary(path: str) -> dict:
-    try:
-        raw = json.loads(Path(path).read_text(encoding='utf-8-sig'))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(raw, dict):
-        return {}
-    return {normalize_command(key): value for key, value in raw.items()}

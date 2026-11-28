@@ -1,7 +1,6 @@
-export type VoiceLanguage = 'ru' | 'sah' | 'mixed'
 export type VoiceInputProvider = 'browser' | 'backend'
 export type Transcript = { text: string; endedAt: string }
-export type VoiceStatus = 'idle' | 'listening' | 'transcribing'
+export type VoiceStatus = 'idle' | 'listening' | 'capturing' | 'transcribing'
 
 interface RecognitionEvent {
   resultIndex: number
@@ -23,17 +22,17 @@ interface Recognition {
 }
 
 interface InputOptions {
-  lang: VoiceLanguage
   provider: VoiceInputProvider
-  onTranscript: (transcript: Transcript) => void
+  onTranscript: (transcript: Transcript) => void | Promise<void>
   onStatus?: (status: VoiceStatus) => void
   onError?: (message: string) => void
+  onPhraseError?: (message: string) => void
   onSpeechStart?: () => void
-  transcribe?: (wav: Blob, lang: VoiceLanguage, signal: AbortSignal) => Promise<string>
+  transcribe?: (wav: Blob, signal: AbortSignal) => Promise<string>
 }
 
 interface OutputOptions {
-  synthesize?: (text: string, lang: VoiceLanguage, signal: AbortSignal) => Promise<Blob>
+  synthesize?: (text: string, signal: AbortSignal) => Promise<Blob>
 }
 
 interface SpeechOptions {
@@ -43,7 +42,7 @@ interface SpeechOptions {
   onError?: (message: string) => void
 }
 
-const LANGS: Record<VoiceLanguage, string> = { ru: 'ru-RU', sah: 'sah-RU', mixed: 'ru-RU' }
+const RUSSIAN = 'ru-RU'
 
 function browserRecognition() {
   const speechWindow = window as Window & {
@@ -61,14 +60,13 @@ export function microphoneAvailable(): boolean {
   return typeof navigator.mediaDevices?.getUserMedia === 'function' && typeof window.AudioContext === 'function'
 }
 
-function findVoice(lang: VoiceLanguage): SpeechSynthesisVoice | undefined {
-  const prefix = LANGS[lang].split('-')[0]
-  const voices = window.speechSynthesis?.getVoices().filter(voice => voice.lang.split(/[-_]/)[0].toLowerCase() === prefix)
+function findVoice(): SpeechSynthesisVoice | undefined {
+  const voices = window.speechSynthesis?.getVoices().filter(voice => voice.lang.split(/[-_]/)[0].toLowerCase() === 'ru')
   return voices?.find(voice => voice.localService) ?? voices?.[0]
 }
 
-export function voiceAvailable(lang: VoiceLanguage): boolean {
-  return Boolean(findVoice(lang))
+export function voiceAvailable(): boolean {
+  return Boolean(findVoice())
 }
 
 // Aggregate small render quanta into roughly 20 ms frames before crossing threads.
@@ -99,7 +97,7 @@ const CAPTURE_PROCESSOR = `
 
 /** Adaptive speech segmentation with a short preroll and a monotonic sample clock. */
 class VoiceActivity {
-  private floor = 0.003
+  private floor = 0.0015
   private prefix: Float32Array[] = []
   private prefixSamples = 0
   private voicedSamples = 0
@@ -114,7 +112,7 @@ class VoiceActivity {
     let energy = 0
     for (const sample of frame) energy += sample * sample
     const amplitude = Math.sqrt(energy / frame.length)
-    const voiced = amplitude > Math.max(0.009, this.floor * 3.2)
+    const voiced = amplitude > Math.max(0.004, this.floor * 2.8)
     if (!this.speech.length) {
       this.prefix.push(frame)
       this.prefixSamples += frame.length
@@ -142,16 +140,16 @@ class VoiceActivity {
     } else {
       this.silence += frame.length
     }
-    if (this.silence < this.rate * 0.26 && this.speechSamples < this.rate * 12) return null
+    if (this.silence < this.rate * 0.32 && this.speechSamples < this.rate * 12) return null
 
-    const phrase = this.voicedSamples >= this.rate * 0.12
+    const phrase = this.voicedSamples >= this.rate * 0.08
       ? { wav: wavFromFrames(this.speech, this.speechSamples, this.rate), endedAt: new Date(this.lastVoicedAt).toISOString() }
       : null
     this.speech = []
     this.speechSamples = 0
     this.voicedSamples = 0
     this.silence = 0
-    return phrase
+    return phrase ?? 'noise'
   }
 }
 
@@ -159,10 +157,13 @@ function wavFromFrames(frames: Float32Array[], count: number, sourceRate: number
   const targetRate = 16000
   const samples = new Float32Array(count)
   let offset = 0
+  let peak = 0
   for (const frame of frames) {
     samples.set(frame, offset)
+    for (const sample of frame) peak = Math.max(peak, Math.abs(sample))
     offset += frame.length
   }
+  const gain = peak > 0 && peak < 0.3 ? Math.min(4, 0.3 / peak) : 1
   const ratio = sourceRate / targetRate
   const length = Math.floor(count / ratio)
   const bytes = new ArrayBuffer(44 + length * 2)
@@ -188,7 +189,7 @@ function wavFromFrames(frames: Float32Array[], count: number, sourceRate: number
     const to = Math.max(from + 1, Math.floor((index + 1) * ratio))
     let sum = 0
     for (let sample = from; sample < to; sample++) sum += samples[sample]
-    const average = Math.max(-1, Math.min(1, sum / (to - from)))
+    const average = Math.max(-1, Math.min(1, sum / (to - from) * gain))
     view.setInt16(44 + index * 2, average * 32767, true)
   }
   return new Blob([bytes], { type: 'audio/wav' })
@@ -235,10 +236,10 @@ export class VoiceInput {
 
   private startBrowser(signal: AbortSignal): void {
     const RecognitionClass = browserRecognition()
-    if (!RecognitionClass || this.options.lang === 'sah') throw new Error('Для выбранного языка включите серверное распознавание.')
+    if (!RecognitionClass) throw new Error('В этом браузере нужен серверный движок распознавания.')
     const recognition = new RecognitionClass()
     this.recognition = recognition
-    recognition.lang = LANGS[this.options.lang]
+    recognition.lang = RUSSIAN
     recognition.continuous = true
     recognition.interimResults = false
     let endedAt = ''
@@ -248,7 +249,7 @@ export class VoiceInput {
       window.clearTimeout(pending.timer)
       const { text } = pending
       pending = null
-      if (!signal.aborted) this.options.onTranscript({ text, endedAt: at })
+      if (!signal.aborted) void this.options.onTranscript({ text, endedAt: at })
     }
     signal.addEventListener('abort', () => {
       if (pending) window.clearTimeout(pending.timer)
@@ -259,6 +260,7 @@ export class VoiceInput {
     recognition.onspeechstart = () => {
       if (signal.aborted) return
       endedAt = ''
+      this.options.onStatus?.('capturing')
       this.options.onSpeechStart?.()
     }
     recognition.onspeechend = () => {
@@ -273,8 +275,9 @@ export class VoiceInput {
         if (result.isFinal && result[0].transcript.trim()) parts.push(result[0].transcript.trim())
       }
       if (!parts.length) return
+      this.options.onStatus?.('listening')
       if (endedAt) {
-        this.options.onTranscript({ text: parts.join(' '), endedAt })
+        void this.options.onTranscript({ text: parts.join(' '), endedAt })
       } else {
         const resultAt = new Date().toISOString()
         const text = pending ? `${pending.text} ${parts.join(' ')}` : parts.join(' ')
@@ -333,21 +336,30 @@ export class VoiceInput {
     const silent = context.createGain()
     silent.gain.value = 0
     silent.connect(context.destination)
-    const detector = new VoiceActivity(context.sampleRate, () => this.options.onSpeechStart?.())
+    const detector = new VoiceActivity(context.sampleRate, () => {
+      this.options.onStatus?.('capturing')
+      this.options.onSpeechStart?.()
+    })
     let pending = 0
     let requests = Promise.resolve()
     const receive = (frame: Float32Array) => {
       if (signal.aborted) return
       const phrase = detector.feed(frame, Date.now())
-      if (!phrase || pending >= 3) return
+      if (!phrase) return
+      if (phrase === 'noise' || pending >= 3) {
+        this.options.onStatus?.(pending ? 'transcribing' : 'listening')
+        return
+      }
       pending++
       this.options.onStatus?.('transcribing')
       requests = requests.then(async () => {
         if (signal.aborted) return
-        const text = (await transcribe(phrase.wav, this.options.lang, signal)).trim()
-        if (!signal.aborted && text) this.options.onTranscript({ text, endedAt: phrase.endedAt })
+        const text = (await transcribe(phrase.wav, signal)).trim()
+        if (signal.aborted) return
+        if (text) await this.options.onTranscript({ text, endedAt: phrase.endedAt })
+        else this.options.onPhraseError?.('Фразу не удалось разобрать. Попробуйте ещё раз.')
       }).catch(error => {
-        if (!signal.aborted) this.options.onError?.(error instanceof Error ? error.message : 'Речь не распознана.')
+        if (!signal.aborted) this.options.onPhraseError?.(error instanceof Error ? error.message : 'Речь не распознана.')
       }).finally(() => {
         pending--
         if (!signal.aborted && pending === 0) this.options.onStatus?.('listening')
@@ -395,7 +407,7 @@ export class VoiceOutput {
     this.active = null
   }
 
-  async speak(text: string, lang: VoiceLanguage, options: SpeechOptions = {}): Promise<boolean> {
+  async speak(text: string, options: SpeechOptions = {}): Promise<boolean> {
     this.stop()
     const phrase = text.trim()
     if (!phrase) return false
@@ -403,12 +415,11 @@ export class VoiceOutput {
     this.active = active
     const { signal } = active
     try {
-      const blob = await this.audio(phrase, lang, signal)
+      const blob = await this.audio(phrase, signal)
       if (signal.aborted) return false
       if (blob) return await this.play(blob, signal, options)
-      if (lang === 'sah') throw new Error('Для этой фразы недоступно проверенное якутское озвучивание.')
       if ((options.beforeStart && !await options.beforeStart()) || signal.aborted) return false
-      return await this.speakNative(phrase, lang, signal, options)
+      return await this.speakNative(phrase, signal, options)
     } catch (error) {
       if (!signal.aborted) options.onError?.(error instanceof Error ? error.message : 'Озвучивание недоступно.')
       return false
@@ -417,18 +428,16 @@ export class VoiceOutput {
     }
   }
 
-  private async audio(text: string, lang: VoiceLanguage, signal: AbortSignal): Promise<Blob | undefined> {
+  private async audio(text: string, signal: AbortSignal): Promise<Blob | undefined> {
     if (!this.options.synthesize) return undefined
-    const key = `${lang}:${text}`
-    if (this.cache.has(key)) return this.cache.get(key)
+    if (this.cache.has(text)) return this.cache.get(text)
     try {
-      const blob = await this.options.synthesize(text, lang, signal)
+      const blob = await this.options.synthesize(text, signal)
       if (signal.aborted || !blob.size) return undefined
       if (this.cache.size >= 48) this.cache.delete(this.cache.keys().next().value!)
-      this.cache.set(key, blob)
+      this.cache.set(text, blob)
       return blob
-    } catch (error) {
-      if (lang === 'sah' && !signal.aborted) throw error
+    } catch {
       return undefined
     }
   }
@@ -477,20 +486,20 @@ export class VoiceOutput {
     })
   }
 
-  private speakNative(text: string, lang: VoiceLanguage, signal: AbortSignal, options: SpeechOptions): Promise<boolean> {
+  private speakNative(text: string, signal: AbortSignal, options: SpeechOptions): Promise<boolean> {
     return new Promise((resolve, reject) => {
       const synth = window.speechSynthesis
       if (!synth || typeof SpeechSynthesisUtterance === 'undefined') {
         reject(new Error('Браузерное озвучивание недоступно.'))
         return
       }
-      const voice = findVoice(lang)
+      const voice = findVoice()
       if (!voice && synth.getVoices().length) {
         reject(new Error('Установите русский голос в системе или настройте Piper.'))
         return
       }
       const utterance = new SpeechSynthesisUtterance(text)
-      utterance.lang = LANGS[lang]
+      utterance.lang = RUSSIAN
       utterance.rate = 1.12
       if (voice) utterance.voice = voice
       let started = false

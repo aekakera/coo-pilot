@@ -15,8 +15,7 @@ from pathlib import Path
 import httpx
 
 from .commands import (
-    ACTION_LIMITS, SIMPLE_ACTIONS, load_locale_dictionary,
-    normalize_command, parse_command, parse_number, validate_command,
+    ACTION_LIMITS, SIMPLE_ACTIONS, normalize_command, parse_command, parse_number, validate_command,
 )
 
 
@@ -46,7 +45,7 @@ TOOL = {
     },
 }
 WARM_PHRASES = ('Заказ пропущен.', 'Заказ уже недоступен.', 'Фильтры сброшены.', 'Уведомления поставлены на паузу.')
-MODEL_LOCKS = {provider: threading.Lock() for provider in ('zipformer', 'vosk', 'piper', 'sakha_asr', 'sakha_tts')}
+MODEL_LOCKS = {provider: threading.Lock() for provider in ('zipformer', 'vosk', 'piper')}
 ZIPFORMER_FILES = ('encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt')
 CLIENTS: dict[bool, httpx.AsyncClient] = {}
 LOCAL_PROMPT = (
@@ -85,33 +84,22 @@ def _installed(name: str) -> bool:
 
 
 def provider_status() -> dict:
-    local_asr = bool(os.getenv('SAKHA_ASR_MODEL')) and all(map(_installed, ('torch', 'transformers', 'numpy')))
-    local_tts = bool(os.getenv('SAKHA_TTS_MODEL')) and all(map(_installed, ('torch', 'transformers')))
-    command_path = os.getenv('SAKHA_COMMANDS_PATH', '')
-    response_path = os.getenv('SAKHA_RESPONSES_PATH', '')
-    commands = bool(command_path and load_locale_dictionary(command_path))
-    responses = bool(response_path and load_locale_dictionary(response_path))
     stt = []
     zipformer = os.getenv('ZIPFORMER_MODEL_PATH', '')
-    if zipformer and all(map(_installed, ('sherpa_onnx', 'numpy'))) and all((Path(zipformer) / name).is_file() for name in ZIPFORMER_FILES):
+    if zipformer and _installed('sherpa_onnx') and _installed('numpy') and all((Path(zipformer) / file).is_file() for file in ZIPFORMER_FILES):
         stt.append('zipformer')
     if os.getenv('VOSK_MODEL_PATH') and _installed('vosk') and Path(os.environ['VOSK_MODEL_PATH']).is_dir():
         stt.append('vosk')
     if os.getenv('GROQ_API_KEY'):
         stt.append('groq')
-    if local_asr:
-        stt.append('sakha')
     tts = []
     if os.getenv('PIPER_MODEL_PATH') and _installed('piper') and Path(os.environ['PIPER_MODEL_PATH']).is_file():
         tts.append('piper')
-    if local_tts and responses:
-        tts.append('sakha')
     return {
         'llm': [name for name, *_ in _llm_providers()],
         'stt': stt,
         'tts': tts,
-        'languages': ['ru', 'sah', 'mixed'] if local_asr or commands else ['ru'],
-        'sakha': {'asr': local_asr, 'tts': 'sakha' in tts, 'commands': commands, 'responses': responses},
+        'languages': ['ru'],
     }
 
 
@@ -287,33 +275,9 @@ def _vosk(audio: bytes) -> str:
     return ' '.join(chunk for chunk in chunks if chunk)
 
 
-@lru_cache(maxsize=1)
-def _sakha_asr_model(model: str):
-    from transformers import AutoModelForCTC, AutoProcessor
-
-    network_allowed = os.getenv('SAKHA_DOWNLOAD_MODELS') == '1'
-    processor = AutoProcessor.from_pretrained(model, local_files_only=not network_allowed)
-    return processor, AutoModelForCTC.from_pretrained(model, local_files_only=not network_allowed).eval()
-
-
-def _sakha_asr(audio: bytes) -> str:
-    import numpy as np
-    import torch
-
-    rate, pcm = _pcm_wav(audio)
-    with MODEL_LOCKS['sakha_asr'], torch.inference_mode():
-        processor, model = _sakha_asr_model(os.environ['SAKHA_ASR_MODEL'])
-        samples = np.frombuffer(pcm, dtype='<i2').astype(np.float32) / 32768
-        inputs = processor(samples, sampling_rate=rate, return_tensors='pt')
-        logits = model(**inputs).logits
-        return processor.batch_decode(logits.argmax(dim=-1))[0].strip()
-
-
-async def _groq_stt(audio: bytes, filename: str, lang: str) -> str:
+async def _groq_stt(audio: bytes, filename: str) -> str:
     data = {'model': os.getenv('GROQ_STT_MODEL', 'whisper-large-v3-turbo'),
-            'temperature': '0', 'response_format': 'json'}
-    if lang == 'ru':
-        data['language'] = 'ru'
+            'temperature': '0', 'response_format': 'json', 'language': 'ru'}
     response = await _client().post(
         f'{GROQ_URL}/audio/transcriptions',
         headers={'Authorization': f'Bearer {os.environ["GROQ_API_KEY"]}'},
@@ -326,28 +290,32 @@ async def _groq_stt(audio: bytes, filename: str, lang: str) -> str:
 async def transcribe(audio: bytes, filename: str = 'command.wav', lang: str = 'ru', provider: str = 'auto') -> str:
     if not audio or len(audio) > 2_000_000:
         raise VoiceError('Размер аудио должен быть от 1 байта до 2 МБ.', 400)
-    if lang not in {'ru', 'sah', 'mixed'} or provider not in {'auto', 'zipformer', 'vosk', 'groq', 'sakha'}:
+    if lang != 'ru' or provider not in {'auto', 'zipformer', 'vosk', 'groq'}:
         raise VoiceError('Неизвестные язык или провайдер распознавания.', 400)
-    configured = provider_status()['stt']
-    routing = ['sakha'] if lang == 'sah' else ['zipformer', 'vosk', 'groq']
-    if lang == 'mixed':
-        routing = ['sakha', *routing]
-    candidates = [name for name in routing if name in configured and provider in {'auto', name}]
+    candidates = [name for name in provider_status()['stt'] if provider in {'auto', name}]
     if not candidates:
         raise VoiceError('Провайдер распознавания для выбранного языка не настроен.', 503)
-    results = []
+    primary = ''
     failed = 0
-    local_providers = {'zipformer': _zipformer, 'vosk': _vosk, 'sakha': _sakha_asr}
+    local_models = {'zipformer': _zipformer, 'vosk': _vosk}
     for name in candidates:
+        if name == 'groq' and primary:
+            break
         try:
             if name == 'groq':
-                result = await _groq_stt(audio, filename, lang)
+                result = await _groq_stt(audio, filename)
             else:
-                result = await asyncio.to_thread(local_providers[name], audio)
-            if lang != 'mixed' or (result and parse_command(result, lang)):
-                if result:
-                    return result
-            results.append(result)
+                result = await asyncio.to_thread(local_models[name], audio)
+            if not result:
+                continue
+            intent = parse_command(result)
+            if provider != 'auto' or (not primary and intent):
+                return result
+            # A second opinion can recover a read-only question. Keep the primary
+            # transcript for acceptance, rejection, prices, and profile settings.
+            if primary and (intent or {}).get('action') in {'demand', 'earnings', 'help', 'repeat', 'explain'}:
+                return result
+            primary = primary or result
         except VoiceError:
             raise
         except (httpx.HTTPError, RuntimeError, OSError, KeyError, ValueError, ImportError) as error:
@@ -355,7 +323,7 @@ async def transcribe(audio: bytes, filename: str = 'command.wav', lang: str = 'r
             LOGGER.info('STT provider %s unavailable (%s)', name, type(error).__name__)
     if failed == len(candidates):
         raise VoiceError('Провайдер распознавания временно недоступен.', 502)
-    return next((result for result in results if result), '')
+    return primary
 
 
 @lru_cache(maxsize=1)
@@ -365,52 +333,24 @@ def _piper_model(path: str):
     return PiperVoice.load(path)
 
 
-@lru_cache(maxsize=1)
-def _sakha_tts_model(model: str):
-    from transformers import AutoTokenizer, VitsModel
-
-    network_allowed = os.getenv('SAKHA_DOWNLOAD_MODELS') == '1'
-    tokenizer = AutoTokenizer.from_pretrained(model, local_files_only=not network_allowed)
-    return tokenizer, VitsModel.from_pretrained(model, local_files_only=not network_allowed).eval()
-
-
 @lru_cache(maxsize=128)
-def _render_wav(text: str, provider: str, model_path: str) -> bytes:
-    with MODEL_LOCKS['piper' if provider == 'piper' else 'sakha_tts'], io.BytesIO() as output:
-        if provider == 'piper':
-            with wave.open(output, 'wb') as target:
-                _piper_model(model_path).synthesize_wav(text, target)
-        else:
-            import torch
-
-            tokenizer, model = _sakha_tts_model(model_path)
-            with torch.inference_mode():
-                waveform = model(**tokenizer(text, return_tensors='pt')).waveform.squeeze()
-                pcm = (waveform.clamp(-1, 1) * 32767).short().cpu().numpy().astype('<i2').tobytes()
-            with wave.open(output, 'wb') as target:
-                target.setparams((1, 2, model.config.sampling_rate, 0, 'NONE', 'not compressed'))
-                target.writeframes(pcm)
+def _render_wav(text: str, model_path: str) -> bytes:
+    with MODEL_LOCKS['piper'], io.BytesIO() as output:
+        with wave.open(output, 'wb') as target:
+            _piper_model(model_path).synthesize_wav(text, target)
         return output.getvalue()
 
 
 async def synthesize(text: str, lang: str = 'ru') -> bytes:
     text = text.strip()
-    if not text or len(text) > 180 or lang not in {'ru', 'sah', 'mixed'}:
+    if not text or len(text) > 180 or lang != 'ru':
         raise VoiceError('Укажите язык и фразу длиной до 180 символов.', 400)
-    tts = provider_status()['tts']
-    if lang == 'sah' and 'sakha' in tts:
-        translated = load_locale_dictionary(os.environ['SAKHA_RESPONSES_PATH']).get(normalize_command(text))
-        if not isinstance(translated, str) or not translated.strip() or len(translated) > 180:
-            raise VoiceError('Для этой фразы пока нет проверенного перевода на якутский.', 422)
-        text, provider, path = translated, 'sakha', os.environ['SAKHA_TTS_MODEL']
-    elif lang in {'ru', 'mixed'} and 'piper' in tts:
-        provider, path = 'piper', os.environ['PIPER_MODEL_PATH']
-    else:
+    if 'piper' not in provider_status()['tts']:
         raise VoiceError('Серверное озвучивание для выбранного языка не настроено.', 503)
     try:
-        return await asyncio.to_thread(_render_wav, text, provider, path)
+        return await asyncio.to_thread(_render_wav, text, os.environ['PIPER_MODEL_PATH'])
     except (ValueError, OSError, RuntimeError, ImportError) as error:
-        LOGGER.info('TTS provider %s unavailable (%s)', provider, type(error).__name__)
+        LOGGER.info('Piper unavailable (%s)', type(error).__name__)
         raise VoiceError('Провайдер озвучивания временно недоступен.', 502) from error
 
 
@@ -421,12 +361,8 @@ async def prewarm() -> None:
         jobs.append(asyncio.to_thread(_warm_model, 'zipformer', _zipformer_model, os.environ['ZIPFORMER_MODEL_PATH']))
     if 'vosk' in status['stt']:
         jobs.append(asyncio.to_thread(_warm_model, 'vosk', _vosk_model, os.environ['VOSK_MODEL_PATH']))
-    if 'sakha' in status['stt']:
-        jobs.append(asyncio.to_thread(_warm_model, 'sakha_asr', _sakha_asr_model, os.environ['SAKHA_ASR_MODEL']))
     if 'piper' in status['tts']:
         jobs.extend(synthesize(phrase) for phrase in WARM_PHRASES)
-    if 'sakha' in status['tts']:
-        jobs.append(asyncio.to_thread(_warm_model, 'sakha_tts', _sakha_tts_model, os.environ['SAKHA_TTS_MODEL']))
     for result in await asyncio.gather(*jobs, return_exceptions=True):
         if isinstance(result, Exception):
             LOGGER.info('Provider warm-up failed (%s)', type(result).__name__)
