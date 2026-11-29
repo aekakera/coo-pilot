@@ -9,6 +9,10 @@ export interface Shift {
 }
 
 export interface Order {
+  pickup_lat?: number | null
+  pickup_lon?: number | null
+  destination_lat?: number | null
+  destination_lon?: number | null
   order_id: string
   from_zone: string
   to_zone: string
@@ -30,6 +34,8 @@ export interface Order {
 }
 
 export interface Demand {
+  zone_lat?: number | null
+  zone_lon?: number | null
   zone: string
   orders: number | null
   drivers_in_feed: number | null
@@ -44,6 +50,13 @@ export interface Profile {
   excluded_zones: string[]
   cost_per_km: number
   stt_provider: string
+}
+
+export interface ModelConnection {
+  status: 'ready' | 'offline' | 'unconfigured'
+  provider: string | null
+  model: string | null
+  local: boolean
 }
 
 export interface HistoryItem {
@@ -85,7 +98,7 @@ export interface State {
     mean_words: number | null
     median_voice_ms: number | null
   }
-  diagnostics: {llm: string[]; stt: string[]; languages: string[]; tts?: string[]}
+  diagnostics: {demo_only?: boolean; llm: string[]; stt: string[]; languages: string[]; tts?: string[]}
   speech: Speech[]
   muted_until: string | null
 }

@@ -1,0 +1,8 @@
+.offline-view {
+  width: min(100%, 26rem);
+  margin: 12vh auto;
+  padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
+}
+.offline-view img { border-radius: 14px; }
+.offline-view h1 { margin: 24px 0 8px; }
+.offline-view p { margin: 0 0 22px; line-height: 1.5; }

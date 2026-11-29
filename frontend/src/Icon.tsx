@@ -1,6 +1,13 @@
 import type { ReactNode } from 'react'
 
 const drawing = {
+  bell: <><path d="M5 17h14l-2-3V9a5 5 0 0 0-10 0v5zM10 20c1 1 3 1 4 0"/></>,
+  back: <path d="m14 5-7 7 7 7"/>,
+  forward: <path d="m9 5 7 7-7 7"/>,
+  wave: <path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4" strokeWidth="2.2"/>,
+  keyboard: <><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.1m4 0h.1m4 0h.1m4 0h.1M6 12h.1m4 0h.1m4 0h.1m4 0h.1M8 15h8"/></>,
+  phone: <><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 17.5h2"/></>,
+  user: <><circle cx="12" cy="8" r="3"/><path d="M5 20v-1.5a4.5 4.5 0 0 1 4.5-4.5h5a4.5 4.5 0 0 1 4.5 4.5V20"/></>,
   wheel: <><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="m3.5 9 6.2 2m10.8-2-6.2 2M12 14.5V21"/></>,
   list: <><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 10h8m-8 4h5"/></>,
   chart: <><path d="M4 4v16h16M8 15l3-4 3 2 5-6"/><path d="M15 7h4v4"/></>,

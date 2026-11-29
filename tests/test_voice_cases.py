@@ -123,3 +123,23 @@ def test_auto_stt_recovers_questions_without_changing_decisions(monkeypatch, bac
 
     monkeypatch.setattr(ai, '_groq_stt', unexpected_cloud_call)
     assert asyncio.run(ai.transcribe(b'wav')) == expected
+
+
+def test_local_router_uses_current_selection_and_utterance(monkeypatch):
+    def reply(request):
+        body = json.loads(request.content)
+        message = json.loads(body['messages'][1]['content'])
+        assert message == {'state': {'current_order_id': '1247'}, 'utterance': 'Чем выгоден предложенный вариант?'}
+        return httpx.Response(200, json=tool_response('explain'))
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
+            monkeypatch.setattr(ai, '_client', lambda **_: client)
+            monkeypatch.setattr(ai, '_llm_providers', lambda: [('ollama', 'http://test/v1', 'qwen3:4b-instruct', '')])
+            intent = await ai.resolve_command('Чем выгоден предложенный вариант?', {
+                'recommendation_order_id': '1247',
+                'recent_dialogue': [{'speaker': 'driver', 'text': 'Сравни заказы.'}],
+            })
+            assert intent == {'action': 'explain'}
+
+    asyncio.run(run())

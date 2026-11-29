@@ -31,7 +31,7 @@ ACTION_LIMITS = {
     'bid': (1, 100_000, True), 'min_fare': (0, 100_000, True),
     'max_pickup_km': (0.1, 500, False), 'mute': (1, 720, True),
 }
-SIMPLE_ACTIONS = {'accept', 'skip', 'reset_filters', 'earnings', 'demand', 'repeat', 'explain', 'help'}
+SIMPLE_ACTIONS = {'accept', 'skip', 'reset_filters', 'earnings', 'demand', 'repeat', 'explain', 'compare_orders', 'help'}
 TARGETED_ACTIONS = {'accept', 'skip', 'bid', 'repeat', 'explain'}
 
 SIMPLE_PATTERNS = {

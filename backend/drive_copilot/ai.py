@@ -52,6 +52,7 @@ LOCAL_PROMPT = (
     "Ты распознаёшь намерение водителя. Сделай один вызов driver_command. "
     "Работай только с полем utterance. Поле state содержит факты для контекста. "
     "Вопрос о выручке или заработке: earnings. О спросе: demand. О причинах совета: explain. "
+    "Сравнение текущих заказов или выбор самого выгодного: compare_orders. "
     "Минимальная цена или максимальная подача: set_filters с min_fare, max_pickup_km либо обоими полями. "
     "Для отдельного действия min_fare, max_pickup_km, bid или mute передавай число в value. "
     "accept, skip и bid только для явной просьбы выполнить это действие. "
@@ -69,7 +70,8 @@ class VoiceError(ValueError):
 
 def _client(*, local: bool = False) -> httpx.AsyncClient:
     if local not in CLIENTS:
-        CLIENTS[local] = httpx.AsyncClient(timeout=httpx.Timeout(8, connect=3), trust_env=not local)
+        # The local GPU may need to recompile its graph on the first request after idle.
+        CLIENTS[local] = httpx.AsyncClient(timeout=httpx.Timeout(25 if local else 8, connect=3), trust_env=not local)
     return CLIENTS[local]
 
 
@@ -120,6 +122,25 @@ def _llm_providers():
         model = os.getenv('OPENROUTER_MODEL', 'openrouter/free')
         if model == 'openrouter/free' or model.endswith(':free'):
             yield 'openrouter', OPENROUTER_URL, model, key
+
+
+async def model_connection() -> dict:
+    providers = list(_llm_providers())
+    if not providers:
+        return {'status': 'unconfigured', 'provider': None, 'model': None, 'local': False}
+    for name, endpoint, model, key in providers:
+        try:
+            response = await _client(local=name == 'ollama').get(
+                f'{endpoint}/models', timeout=2.5,
+                headers={'Authorization': f'Bearer {key}'} if key else None,
+            )
+            response.raise_for_status()
+            if any(row['id'] == model for row in response.json()['data']):
+                return {'status': 'ready', 'provider': name, 'model': model, 'local': name == 'ollama'}
+        except (httpx.HTTPError, ValueError, TypeError, KeyError):
+            continue
+    name, _, model, _ = providers[0]
+    return {'status': 'offline', 'provider': name, 'model': model, 'local': name == 'ollama'}
 
 
 @lru_cache(maxsize=1)
@@ -194,11 +215,15 @@ async def resolve_command(text: str, context: dict) -> dict | None:
     projection = _live_context(context)
     for name, endpoint, model, key in _llm_providers():
         local = name == 'ollama'
+        # The small local router needs the active selection. Replaying earlier
+        # commands here can make it classify the previous utterance again.
+        router_state = ({'current_order_id': projection.get('recommendation_order_id')}
+                        if local else projection)
         body = {
             'model': model, 'tools': [TOOL], 'tool_choice': 'required' if local else 'auto',
             'messages': [
                 {'role': 'system', 'content': LOCAL_PROMPT if local else _system_prompt()},
-                {'role': 'user', 'content': json.dumps({'utterance': text, 'state': projection}, ensure_ascii=False, default=str)},
+                {'role': 'user', 'content': json.dumps({'state': router_state, 'utterance': text}, ensure_ascii=False, default=str, separators=(',', ':'))},
             ],
             'temperature': 0, 'max_tokens': 384,
         }

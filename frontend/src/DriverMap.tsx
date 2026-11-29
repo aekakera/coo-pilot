@@ -1,0 +1,208 @@
+import { useEffect, useRef, useState } from 'react'
+import L from 'leaflet'
+import 'leaflet/dist/leaflet.css'
+import './DriverMap.css'
+import type { Order, State } from './api'
+import { Icon } from './Icon'
+
+type Point = L.LatLngTuple
+type Road = { points: Point[]; km: number; minutes: number }
+const overview: Point = [62.027, 129.733]
+const config = import.meta.env
+const tileUrl = config.VITE_MAP_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+const router = config.VITE_MAP_ROUTER || 'https://routing.openstreetmap.de/routed-car'
+const attribution = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+let lastRouteAt = 0
+
+function point(lat?: number | null, lon?: number | null): Point | null {
+  return typeof lat === 'number' && Math.abs(lat) <= 90 && typeof lon === 'number' && Math.abs(lon) <= 180 ? [lat, lon] : null
+}
+
+function label(text: string) {
+  const node = document.createElement('span')
+  node.textContent = text
+  return node
+}
+
+function pin(layer: L.LayerGroup, location: Point, text: string, color: string) {
+  L.circleMarker(location, { radius: 8, color: 'white', weight: 3, fillOpacity: 1, fillColor: color })
+    .bindTooltip(label(text)).addTo(layer)
+}
+
+export function DriverMap({ state, order, compact = false }: { state: State; order?: Order | null; compact?: boolean }) {
+  return <MapPanel key={state.shift.dataset + ':' + state.shift.shift_id} demand={state.demand} order={order} compact={compact}/>
+}
+
+function MapPanel({ demand, order, compact }: { demand: State['demand']; order?: Order | null; compact: boolean }) {
+  const container = useRef<HTMLDivElement>(null)
+  const map = useRef<L.Map | null>(null)
+  const request = useRef<AbortController | null>(null)
+  const gpsWatch = useRef<number | null>(null)
+  const centerGps = useRef(false)
+  const [expanded, setExpanded] = useState(!compact)
+  const [manual, setManual] = useState<{ start: Point | null; end: Point | null } | null>(null)
+  const [gps, setGps] = useState<Point | null>(null)
+  const [gpsPending, setGpsPending] = useState(false)
+  const [showDemand, setShowDemand] = useState(true)
+  const [road, setRoad] = useState<Road | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [tileError, setTileError] = useState(false)
+  const start = manual ? manual.start : point(order?.pickup_lat, order?.pickup_lon)
+  const end = manual ? manual.end : point(order?.destination_lat, order?.destination_lon)
+  const startKey = start?.join(',') ?? ''
+  const endKey = end?.join(',') ?? ''
+  const geoDemand = demand.flatMap(d => {
+    const xy = point(d.zone_lat, d.zone_lon)
+    return xy && d.orders != null ? [{ xy, name: d.zone, orders: d.orders }] : []
+  })
+  const demandKey = JSON.stringify(geoDemand)
+  const initial = useRef<Point>(start || end || geoDemand[0]?.xy || overview)
+  const [initialView, setInitialView] = useState(!start && !end && !geoDemand.length)
+
+  useEffect(() => {
+    if (!container.current) return
+    const instance = L.map(container.current, { zoomControl: false, scrollWheelZoom: false, attributionControl: false })
+      .setView(initial.current, 13)
+    map.current = instance
+    L.control.attribution({ prefix: false }).addTo(instance)
+    L.control.zoom({position:'topright', zoomInTitle:'Приблизить', zoomOutTitle:'Отдалить'}).addTo(instance)
+    L.tileLayer(tileUrl, { attribution, maxZoom: 19, referrerPolicy: 'strict-origin-when-cross-origin' })
+      .on('tileerror', () => setTileError(true)).on('tileload', () => setTileError(false)).addTo(instance)
+    const observer = new ResizeObserver(() => instance.invalidateSize({pan:false}))
+    observer.observe(container.current)
+    instance.on('dragstart', () => setInitialView(false))
+    return () => {
+      observer.disconnect()
+      instance.remove()
+      map.current = null
+      request.current?.abort()
+      if (gpsWatch.current !== null) navigator.geolocation.clearWatch(gpsWatch.current)
+    }
+  }, [])
+
+  useEffect(() => {
+    const instance = map.current
+    if (!instance || !showDemand) return
+    const layer = L.layerGroup().addTo(instance)
+    const zones = JSON.parse(demandKey) as typeof geoDemand
+    const max = zones.reduce((n, z) => Math.max(n, z.orders), 1)
+    for (const z of zones) {
+      const intensity = z.orders / max
+      L.circleMarker(z.xy, {radius: 8 + 17 * intensity, fillColor:'#168549', color:'#087437', weight:1, fillOpacity:0.1 + 0.45 * intensity})
+        .bindTooltip(label('Зона ' + z.name + ' · заказов ' + z.orders)).addTo(layer)
+    }
+    return () => { layer.remove() }
+  }, [demandKey, showDemand])
+
+  useEffect(() => {
+    const instance = map.current
+    if (!instance) return
+    const layer = L.layerGroup().addTo(instance)
+    if (gps) pin(layer, gps, 'Вы здесь', '#1675bd')
+    return () => { layer.remove() }
+  }, [gps])
+
+  useEffect(() => {
+    const instance = map.current
+    if (!instance) return
+    const layer = L.layerGroup().addTo(instance)
+    if (start) pin(layer, start, manual ? 'Начало маршрута' : 'Подача', '#008733')
+    if (end) pin(layer, end, manual ? 'Конец маршрута' : 'Назначение', '#232727')
+    if (!manual && start && end) instance.fitBounds([start, end], { padding:[24,24], maxZoom:15 })
+    else if (!manual && (start || end)) instance.setView((start || end)!, 15)
+    request.current?.abort()
+    setRoad(null)
+    setLoading(false)
+    setError('')
+    return () => { layer.remove(); request.current?.abort() }
+  }, [startKey, endKey, Boolean(manual)])
+
+  useEffect(() => {
+    const instance = map.current
+    if (!instance || !road) return
+    const line = L.polyline(road.points, { color:'#07753b', weight:5, opacity:.9 }).addTo(instance)
+    instance.fitBounds(line.getBounds(), { padding:[22,22], maxZoom:16 })
+    return () => { line.remove() }
+  }, [road])
+
+  function locate() {
+    if (!navigator.geolocation || !window.isSecureContext) { setError('Для геолокации нужен HTTPS и доступ к местоположению.'); return }
+    if (gps) { map.current?.setView(gps, 16); return }
+    if (gpsWatch.current !== null) return
+    centerGps.current = true
+    setGpsPending(true)
+    setError('')
+    gpsWatch.current = navigator.geolocation.watchPosition(result => {
+      const here: Point = [result.coords.latitude, result.coords.longitude]
+      setGps(here)
+      setGpsPending(false)
+      if (centerGps.current) { map.current?.setView(here, 16); centerGps.current = false; setInitialView(false) }
+    }, problem => {
+      setError(problem.code === 1 ? 'Доступ к геолокации закрыт в настройках устройства.' : 'Устройство пока не определило местоположение.')
+      setGpsPending(false)
+      if (gpsWatch.current !== null) navigator.geolocation.clearWatch(gpsWatch.current)
+      gpsWatch.current = null
+    }, { enableHighAccuracy:true, timeout:12000, maximumAge:10000 })
+  }
+
+  function pick(field: 'start' | 'end') {
+    const center = map.current?.getCenter()
+    if (center) setManual({ start, end, [field]: [center.lat, center.lng] })
+  }
+
+  async function buildRoute() {
+    if (!start || !end || loading) return
+    if (L.latLng(start).distanceTo(end) < 10) { setError('Разнесите начало и конец маршрута минимум на 10 метров.'); return }
+    if (Date.now() - lastRouteAt < 1100) { setError('Повторите запрос через секунду.'); return }
+    lastRouteAt = Date.now()
+    request.current?.abort()
+    const controller = new AbortController()
+    request.current = controller
+    const timeout = window.setTimeout(() => controller.abort('timeout'), 12000)
+    setLoading(true)
+    setRoad(null)
+    setError('')
+    try {
+      const coords = [start,end].map(([lat, lon]) => [lon.toFixed(6), lat.toFixed(6)].join(',')).join(';')
+      const response = await fetch(router + '/route/v1/driving/' + coords + '?overview=full&geometries=geojson', { signal:controller.signal, credentials:'omit' })
+      if (!response.ok) throw new Error()
+      const data = await response.json()
+      const r = data.routes?.[0]
+      if (data.code !== 'Ok' || !Number.isFinite(r?.distance) || !Number.isFinite(r?.duration) || !Array.isArray(r?.geometry?.coordinates)) throw new Error()
+      const points: Point[] = []
+      for (const [lon,lat] of r.geometry.coordinates) {
+        const xy = point(lat,lon)
+        if (!xy) throw new Error()
+        points.push(xy)
+      }
+      if (points.length < 2) throw new Error()
+      setRoad({ points, km:r.distance / 1000, minutes:Math.max(1, Math.round(r.duration / 60)) })
+    } catch {
+      if (!controller.signal.aborted || controller.signal.reason === 'timeout') setError('Не удалось построить маршрут. Проверьте сеть и близость точек к дороге.')
+    } finally {
+      clearTimeout(timeout)
+      if (controller === request.current) setLoading(false)
+    }
+  }
+
+  return <section aria-label="Рабочая карта" className={'driver-map ' + (expanded ? 'map-expanded' : 'map-compact')}>
+    <div className="map-stage">
+      <div ref={container} className="map-canvas" aria-label="Интерактивная карта OpenStreetMap"/>
+      {!expanded && initialView && <span className="map-overview">Якутск · обзор</span>}
+      {expanded && <span aria-hidden="true" className="map-crosshair"/>}
+      <button type="button" className="map-location" onClick={locate} aria-label="Моё местоположение" disabled={gpsPending}><Icon name="pin" size={20}/></button>
+      {compact && <button type="button" className="map-expand" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Свернуть карту' : 'Открыть карту'} <Icon name="chevron" size={14}/></button>}
+    </div>
+    {tileError && <p className="map-message" role="status">Подложка карты недоступна. Проверьте интернет.</p>}
+    {error && <p className="map-message" role="alert">{error}</p>}
+    {expanded && <div className="map-details">
+      <div className="map-heading"><strong>{manual ? 'Свой маршрут' : start || end ? 'Маршрут заказа' : 'Свой маршрут'}</strong><span>{road ? 'OSRM' : initialView ? 'Обзор Якутска' : 'Автомобиль'}</span></div>
+      {!(start && end) && <p>Совместите перекрестие с точкой на карте и выберите начало или конец.</p>}
+      <div className="map-actions"><button onClick={() => pick('start')}>{start ? 'Сменить начало' : 'Начало здесь'}</button><button onClick={() => pick('end')}>{end ? 'Сменить конец' : 'Конец здесь'}</button>{manual && <button onClick={() => setManual(null)}>Сбросить</button>}</div>
+      <button className="map-route" onClick={buildRoute} disabled={!start || !end || loading}>{loading ? 'Строим маршрут…' : 'Построить маршрут'}</button>
+      <p>{road ? (road.km < 1 ? Math.round(road.km * 1000) + ' м' : road.km.toLocaleString('ru-RU', { maximumFractionDigits:1 }) + ' км') + ' · около ' + road.minutes + ' мин без учёта пробок' : 'При построении маршрута координаты двух точек получит сервис OSRM.'} <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noreferrer">Исправить карту</a></p>
+      {geoDemand.length > 0 ? <label><input type="checkbox" checked={showDemand} onChange={e => setShowDemand(e.target.checked)}/> Спрос по зонам · {geoDemand.length}</label> : <div className="map-simulation"><strong>Спрос в симуляции</strong><span>Зоны без координат</span><ul>{demand.slice(0, 3).map(d => <li key={d.zone}>Зона {d.zone}<b>{d.orders ?? '—'}</b></li>)}</ul>{demand.length > 0 && <small>Заказы за последний опубликованный интервал</small>}</div>}
+    </div>}
+  </section>
+}

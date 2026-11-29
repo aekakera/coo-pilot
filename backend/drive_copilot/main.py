@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
@@ -72,7 +73,7 @@ def validate_real(value):
         raise HTTPException(422, "Некорректная метка фактического времени речи.") from exc
 
 
-def create_app(location: Path | None = None):
+def create_app(location: Path | None = None, *, demo_only: bool = False):
     sessions: dict[str, Replay] = {}
     lock = RLock()
 
@@ -81,7 +82,7 @@ def create_app(location: Path | None = None):
         app.state.store = Store(location or store_path())
         app.state.store.import_data(ROOT / "data" / "demo", "Демонстрационная смена", demo=True)
         app.state.rules = Rules()
-        app.state.diagnostics = ai.provider_status()
+        app.state.diagnostics = ai.provider_status() | {"demo_only": demo_only}
         warmup = asyncio.create_task(ai.prewarm())
         try:
             yield
@@ -111,6 +112,10 @@ def create_app(location: Path | None = None):
     @app.get("/api/health")
     def health():
         return {"status": "ok", "providers": app.state.diagnostics}
+
+    @app.get("/api/model")
+    async def model_connection():
+        return await ai.model_connection()
 
     @app.get("/api/state")
     def state(request: Request, response: Response):
@@ -180,9 +185,9 @@ def create_app(location: Path | None = None):
             replay = replay_for(request, response)
             intent = parse_command(text)
             if intent:
-                return replay.command(intent, text, cmd.order_id, driver_end)
+                return replay.command(intent, text, cmd.order_id, driver_end) | {"source": "rules"}
             if driver_end and (len(text.split()) == 1 or re.search(r"\b(?:не сказал[аи]?|не (?:по)?ставь?)\b", normalize_command(text))):
-                return replay.command(None, text, cmd.order_id, driver_end)
+                return replay.command(None, text, cmd.order_id, driver_end) | {"source": "unrecognized"}
             run_id = replay.run_id
             context = replay.command_context()
             focus = replay.command_order()
@@ -192,7 +197,9 @@ def create_app(location: Path | None = None):
             if sessions[replay.session_id].run_id != run_id:
                 raise HTTPException(409, "Смена изменилась во время обработки команды.")
             order_id = cmd.order_id or (intent or {}).get("order_id") or original_id
-            return replay.command(intent, text, order_id, driver_end, focus_locked=True)
+            return replay.command(intent, text, order_id, driver_end, focus_locked=True) | {
+                "source": "model" if intent else "unrecognized",
+            }
 
     @app.post("/api/speech/{speech_id}/check")
     def speech_check(speech_id: str, request: Request, response: Response):
@@ -264,6 +271,10 @@ def create_app(location: Path | None = None):
             return
 
     if DIST.is_dir():
+        @app.get("/app", include_in_schema=False)
+        def mobile_app():
+            return FileResponse(DIST / "index.html")
+
         app.mount("/", StaticFiles(directory=DIST, html=True), name="frontend")
     return app
 

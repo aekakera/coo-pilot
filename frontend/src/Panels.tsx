@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { CSSProperties, FormEvent, ReactNode } from 'react'
-import type { Demand, HistoryItem, Order, Profile, State } from './api'
+import type { Demand, HistoryItem, ModelConnection, Order, Profile, State } from './api'
 import { Icon } from './Icon'
 import type { IconName } from './Icon'
 import { browserRecognitionAvailable, microphoneAvailable, voiceAvailable } from './voice'
@@ -126,6 +126,40 @@ export function History({ history, compact = false }: { history: HistoryItem[]; 
   </ol>
 }
 
+export function ModelStatus({ connection }: { connection: ModelConnection | null }) {
+  const label = connection?.status === 'ready' ? 'Подключена' : connection?.status === 'offline' ? 'Вне сети' :
+    connection?.status === 'unconfigured' ? 'Не настроена' : 'Проверяем связь'
+  const name = connection?.model === 'qwen3:4b-instruct' ? 'Qwen3 4B Instruct' : connection?.model
+  return <div className="model-status" role="status">
+    <span className={`model-dot ${connection?.status === 'ready' ? 'ready' : ''}`}/>
+    <span>{name && <strong>{name}</strong>}{label}{connection?.status === 'ready' && connection.local ? ' · локально' : ''}</span>
+  </div>
+}
+
+export function Assistant({ history, connection, busy, onCommand, onSettings }: {
+  history: HistoryItem[]; connection: ModelConnection | null; busy: boolean;
+  onCommand: Command; onSettings: () => void;
+}) {
+  const messages = history.slice(-24)
+  const prompts = [
+    ['Сравнить заказы', 'Сравни текущие заказы и скажи, какой выгоднее.'],
+    ['Объяснить совет', 'Чем выгоден предложенный вариант?'],
+    ['Проверить спрос', 'Где больше заказов?'],
+  ]
+  return <Section title="Разговор о смене" className="assistant-panel" action={<button className="icon-button frame" onClick={onSettings} aria-label="Настройки ИИ"><Icon name="settings" size={18}/></button>}>
+    <div className="assistant-header"><ModelStatus connection={connection}/></div>
+    <div className="assistant-thread">
+      {!messages.length && <p className="assistant-intro">Спросите о заказах или настройте фильтры голосом.</p>}
+      {messages.map((item, index) => <div key={`${item.ts}-${index}`} className={`message ${item.speaker === 'driver' ? 'driver-message' : 'assistant-message'}`}>
+        <span>{activityName(item.speaker)}</span><p>{item.text}</p>
+      </div>)}
+    </div>
+    <div className="assistant-prompts" aria-label="Примеры команд">{prompts.map(([label, text]) => (
+      <button key={label} type="button" className="button secondary" disabled={busy} onClick={() => onCommand(text)}>{label}<Icon name="arrow" size={15}/></button>
+    ))}</div>
+  </Section>
+}
+
 export function Preferences({ profile, onSave, busy }: { profile: Profile; onSave: (profile: Partial<Profile>) => void; busy: boolean }) {
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -142,7 +176,10 @@ export function Preferences({ profile, onSave, busy }: { profile: Profile; onSav
   </form></Section>
 }
 
-export function AISettings({ state, onSave, busy }: { state: State; onSave: (profile: Partial<Profile>) => void; busy: boolean }) {
+export function AISettings({ state, onSave, busy, connection, onCheck }: {
+  state: State; onSave: (profile: Partial<Profile>) => void; busy: boolean;
+  connection: ModelConnection | null; onCheck: () => void;
+}) {
   const { profile, diagnostics } = state
   const backends = diagnostics.stt
   const selectedProvider = backends.includes(profile.stt_provider) || profile.stt_provider === 'browser' ? profile.stt_provider : 'auto'
@@ -151,11 +188,13 @@ export function AISettings({ state, onSave, busy }: { state: State; onSave: (pro
     const form = new FormData(event.currentTarget)
     onSave({ stt_provider: String(form.get('stt_provider')) })
   }
-  return <Section title="Голос помощника"><form className="settings-form" onSubmit={save}>
+  return <div className="flow"><Section title="Модель помощника" action={<button className="button secondary" onClick={onCheck} disabled={!connection}><Icon name="restart" size={16}/>Проверить связь</button>}>
+    <div className="assistant-header"><ModelStatus connection={connection}/></div>
+  </Section><Section title="Голос помощника"><form className="settings-form" onSubmit={save}>
     <label>Распознавание речи<select name="stt_provider" defaultValue={selectedProvider}><option value="auto">Автоматически</option><option value="browser" disabled={!browserRecognitionAvailable()}>Распознавание в браузере</option>{backends.map(provider => <option key={provider} value={provider}>{providerNames[provider] ?? provider}</option>)}</select></label>
     <p className="settings-note">Команды и ответы на русском. Нажмите микрофон и скажите «Прими заказ» или «Где больше заказов?».</p>
     <div className="settings-actions"><button className="button primary" disabled={busy}><Icon name="check" size={18}/>Сохранить</button></div>
-  </form></Section>
+  </form></Section></div>
 }
 
 export function Diagnostics({ state, socket }: { state: State; socket: string }) {

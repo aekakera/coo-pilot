@@ -25,6 +25,10 @@ SCHEMAS = {
     "zone_distances": ("zone_a", "zone_b", "distance_km"),
 }
 REQUIRED = {"feed_snapshots", "orders"}
+GEO_COLUMNS = {
+    "orders": ("pickup_lat", "pickup_lon", "destination_lat", "destination_lon"),
+    "zone_demand": ("zone_lat", "zone_lon"),
+}
 TIMES = {"shift_start", "shift_end", "ts", "sent_ts", "created_ts", "bid_ts", "accept_ts", "done_ts", "slot_start"}
 NUMBERS = {
     "radius_m", "price", "pickup_m", "wave", "trip_distance_m", "trip_duration_s", "passenger_price",
@@ -115,6 +119,13 @@ def clean_row(name: str, row: dict) -> tuple:
             raise ValueError("отрицательное расстояние подачи")
     if name == "shifts" and values["shift_end"] and values["shift_end"] < values["shift_start"]:
         raise ValueError("конец смены предшествует началу")
+    for key in GEO_COLUMNS.get(name, ()):
+        raw = (row.get(key) or "").strip()
+        coordinate = float(raw) if raw else None
+        limit = 90 if key.endswith("_lat") else 180
+        if coordinate is not None and not -limit <= coordinate <= limit:
+            raise ValueError(f"недопустимая координата {key}")
+        values[key] = coordinate
     return tuple(values.values())
 
 
@@ -152,10 +163,11 @@ class Store:
                     raise DatasetError("Нет обязательных файлов: " + ", ".join(f"{f}.csv" for f in sorted(missing)))
                 for kind, columns in SCHEMAS.items():
                     target = table(dataset, kind)
+                    db_columns = columns + GEO_COLUMNS.get(kind, ())
                     fields = ", ".join(
-                        f'"{col}" ' + ("REAL" if col == "distance_km" else "INTEGER" if col in NUMBERS and
+                        f'"{col}" ' + ("REAL" if col == "distance_km" or col in GEO_COLUMNS.get(kind, ()) else "INTEGER" if col in NUMBERS and
                                       not (kind == "feed_snapshots" and col == "pickup_m") else "TEXT")
-                        for col in columns
+                        for col in db_columns
                     )
                     db.execute(f"CREATE TABLE {target} ({fields})")
                     if kind in files:
@@ -166,7 +178,7 @@ class Store:
                                 absent.discard("shift_end")
                             if absent:
                                 raise DatasetError(f"{kind}.csv: нет колонок {', '.join(sorted(absent))}.")
-                            query = f"INSERT INTO {target} VALUES ({','.join('?' for _ in columns)})"
+                            query = f"INSERT INTO {target} VALUES ({','.join('?' for _ in db_columns)})"
                             batch = []
                             for row in reader:
                                 if kind == "shifts":
@@ -355,5 +367,6 @@ class Store:
                     "drivers_in_feed": row["drivers_in_feed"] if row else None,
                     "average_orders": round(total / count, 1) if count else None,
                     "distance_km": distances.get(z), "slot_start": row["slot_start"] if row else None,
+                    **{key: row[key] for key in GEO_COLUMNS["zone_demand"] if row and key in row.keys()},
                 })
             return sorted(result, key=lambda r: (-(r["orders"] if r["orders"] is not None else r["average_orders"] or 0), r["zone"]))

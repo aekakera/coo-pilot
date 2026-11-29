@@ -349,6 +349,18 @@ class Replay:
             rows = self.demand
             best = next((r for r in rows if r["orders"] or r["average_orders"]), None)
             answer = f"Больше всего заказов в зоне {best['zone']}." if best else "Данных о спросе пока нет."
+        elif action == "compare_orders":
+            options = [item for item in self.ranked() if item["eligible"] and not item["decision"]]
+            if not options:
+                answer = "Сейчас нет подходящих заказов."
+            else:
+                detail = options[0]
+                linked = detail["order_id"]
+                if len(options) == 1:
+                    answer = f"Подходит только заказ {linked}, {detail['price']} рублей."
+                else:
+                    alternative = options[1]
+                    answer = f"Заказ {linked} набрал {detail['score']} баллов, заказ {alternative['order_id']} — {alternative['score']}."
         elif action in {"repeat", "explain"}:
             if order is None:
                 answer = "Нет доступного заказа."
