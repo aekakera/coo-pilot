@@ -6,22 +6,25 @@ const darkQuery = '(prefers-color-scheme: dark)'
 
 export function useAppearance() {
   const [theme, setTheme] = useState<Theme>(() => {
-    const saved = localStorage.getItem('drive-theme')
-    return saved === 'light' || saved === 'system' ? saved : 'dark'
+    const saved = localStorage.getItem('drive-theme-choice')
+    return saved === 'dark' || saved === 'system' ? saved : 'light'
   })
   useEffect(() => {
     const system = matchMedia(darkQuery)
     function sync() {
       const dark = theme === 'dark' || (theme === 'system' && system.matches)
       document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#373c46' : '#f4f5f7')
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#373c46' : '#ffffff')
     }
     sync()
-    localStorage.setItem('drive-theme', theme)
     system.addEventListener('change', sync)
     return () => system.removeEventListener('change', sync)
   }, [theme])
-  return <select className="theme-select" aria-label="Оформление" value={theme} onChange={e => setTheme(e.target.value as Theme)}>
+  return <select className="theme-select" aria-label="Оформление" value={theme} onChange={e => {
+    const next = e.target.value as Theme
+    localStorage.setItem('drive-theme-choice', next)
+    setTheme(next)
+  }}>
     <option value="dark">Тёмное</option>
     <option value="light">Светлое</option>
     <option value="system">Как в системе</option>

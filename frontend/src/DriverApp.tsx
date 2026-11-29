@@ -24,15 +24,16 @@ function Route({ order }: { order: Order }) {
 
 function Metrics({ order }: { order: Order }) {
   return <div className="driver-metrics">{([
-    ['wheel', km(order.pickup_m), 'до подачи'], ['clock', duration(order.trip_duration_s), 'в пути'], ['pin', km(order.trip_distance_m), 'маршрут'],
-  ] as const).map(([icon, value, unit]) => <div key={unit}><Icon name={icon} size={18}/><strong>{value}</strong><small>{unit}</small></div>)}</div>
+    ['wheel', order.pickup_m != null && order.pickup_m < 1000 ? number(order.pickup_m) + ' м' : km(order.pickup_m), 'до подачи'],
+    ['clock', duration(order.trip_duration_s), 'в пути'], ['pin', km(order.trip_distance_m), 'маршрут'],
+  ] as const).map(([icon, value, unit]) => <div key={unit} title={value + ' ' + unit}><Icon name={icon} size={18}/><strong>{value}</strong><small>{unit}</small></div>)}</div>
 }
 
 function OrderTicket({ order, expanded, busy, recommended, onOpen, onAccept }: {
   order: Order; expanded?: boolean; busy: boolean; recommended: boolean; onOpen: () => void; onAccept: () => void;
 }) {
-  return <article className="driver-ticket" data-recommended={recommended}>
-    <div className="ticket-price"><strong>{money(order.price)}</strong><span className={recommended ? 'ticket-recommended' : ''}>{recommended ? 'Совет помощника' : '№ ' + order.order_id}</span></div>
+  return <article className="driver-ticket" data-detailed={!!expanded}>
+    <div className="ticket-price"><strong>{money(order.price)}</strong><span className={recommended ? 'ticket-recommended' : ''}>{recommended ? 'Рекомендуем' : '№ ' + order.order_id}</span></div>
     <Route order={order}/>
     <Metrics order={order}/>
     {!expanded && <>
@@ -110,10 +111,12 @@ export function DriverApp(p: Props) {
       {screen === 'orders' && <button aria-label="Смарт-уведомления" onClick={() => go('notifications')}><Icon name="bell"/>{state.notifications.length > 0 && <i/>}</button>}
       {screen === 'assistant' && <button aria-label="Настройки помощника" onClick={() => go('voice')}><Icon name="settings"/></button>}</header>
     <main className="driver-body" key={screen}>{p.feedback}
-      {screen === 'orders' && <><div className="driver-summary"><button onClick={() => go('history')}><small>{state.shift.demo ? 'Демо-смена' : 'Смена'} · {time(state.now).slice(0,5)}</small><strong>{money(state.stats.earnings)} <Icon name="forward" size={16}/></strong></button><button role="switch" aria-checked={state.playing} disabled={p.busy || state.progress >= 1} onClick={p.togglePlayback}><small>{state.playing ? 'На линии' : state.progress >= 1 ? 'Завершена' : 'На паузе'}</small><i className="driver-switch"/></button></div>
-        <DriverMap state={state} order={best} compact/>
-        <div className="driver-caption"><h2>В ленте <span>{state.orders.length}</span></h2><button onClick={() => go('filters')}><Icon name="settings" size={17}/>Фильтры</button></div>
-        <div className="driver-feed">{showTickets(state.orders)}</div></>}
+      {screen === 'orders' && <><div className="driver-summary"><button onClick={() => go('history')}><small>{state.shift.demo ? 'Демо-смена' : 'Смена'} · {time(state.now).slice(0,5)}</small><strong>{state.stats.earnings == null ? 'Итоги смены' : money(state.stats.earnings)} <Icon name="forward" size={16}/></strong></button><button role="switch" aria-checked={state.playing} disabled={p.busy || state.progress >= 1} onClick={p.togglePlayback}><small>{state.playing ? 'На линии' : state.progress >= 1 ? 'Завершена' : 'На паузе'}</small><i className="driver-switch"/></button></div>
+        <div className="feed-map"><DriverMap state={state} order={best} compact/></div>
+        <section className="feed-sheet" aria-labelledby="feed-title">
+          <div className="driver-caption"><h2 id="feed-title">В ленте <span>{state.orders.length}</span></h2><button onClick={() => go('filters')}><Icon name="settings" size={17}/>Фильтры</button></div>
+          <div className="driver-feed">{showTickets(state.orders)}</div>
+        </section></>}
       {screen === 'notifications' && (state.notifications.length ? showTickets(state.notifications) : <Empty icon="bell" title="Уведомлений пока нет"/>)}
       {screen === 'map' && <DriverMap state={state} order={best}/>}
       {screen === 'assistant' && <div className="driver-assistant"><div className="spoken-card" aria-live="polite"><Icon name="wave" size={27}/>{p.reply ? <p>{p.reply}</p> : <><h2>{best ? 'Рекомендую этот заказ' : 'Спросите о заказах'}</h2>{best?.reasons.length ? <p>{best.reasons.join('. ')}</p> : null}</>}</div>
