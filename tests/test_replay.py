@@ -132,6 +132,20 @@ def test_bundle_update_keeps_existing_data_and_rolls_back_invalid_demo(tmp_path)
         assert db.execute("SELECT seq FROM events WHERE run_id='saved-log'").fetchone()[0] == 1
 
 
+def test_demo_demand_and_bids_use_synthetic_history_only(replay):
+    store = replay.store
+    before = store.demand("demo", replay.start, "12")
+    bids_before = store.bid_bands("demo", replay.start)
+    imported = store.import_data(ROOT / "data" / "demo", "Imported")
+    with store.connect() as db:
+        db.execute(f'UPDATE "d_{imported}_zone_demand" SET orders = 1000')
+
+    assert store.history_sources("demo") == ["demo"]
+    assert store.history_sources(imported) == [imported]
+    assert store.demand("demo", replay.start, "12") == before
+    assert store.bid_bands("demo", replay.start) == bids_before
+
+
 def test_check_prevents_expired_speech_and_repeat_recommendation(replay):
     replay.playback("play", None)
     replay.tick()

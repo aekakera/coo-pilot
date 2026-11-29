@@ -410,7 +410,7 @@ function App() {
     {!driverMode && <aside className={`sidebar ${drawer ? 'open' : ''}`}>
       <Brand />
       <nav aria-label="Разделы приложения">{pages.map(item => <button type="button" key={item.id} className={page === item.id ? 'nav-button current' : 'nav-button'} aria-current={page === item.id ? 'page' : undefined} onClick={() => go(item.id)}><Icon name={item.icon} size={19}/><span>{item.label}</span></button>)}</nav>
-      <div className="sidebar-foot"><span className={`status-dot ${socket === 'live' ? 'green' : ''}`}/><span>{connectionText}</span><small>v0.1</small></div>
+      <div className="sidebar-foot"><span className={`status-dot ${socket === 'live' ? 'green' : ''}`}/><span>{connectionText}</span></div>
     </aside>}
     {drawer && !driverMode && <button className="drawer-overlay" aria-label="Закрыть меню" onClick={() => setDrawer(false)}/>}
     <div className="workspace">

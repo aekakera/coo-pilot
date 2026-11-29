@@ -142,7 +142,7 @@ export function Assistant({ history, connection, busy, onCommand, onSettings }: 
 }) {
   const messages = history.slice(-24)
   const prompts = [
-    ['Сравнить заказы', 'Сравни текущие заказы и скажи, какой выгоднее.'],
+    ['Сравнить заказы', 'Сравни заказы'],
     ['Объяснить совет', 'Чем выгоден предложенный вариант?'],
     ['Проверить спрос', 'Где больше заказов?'],
   ]
