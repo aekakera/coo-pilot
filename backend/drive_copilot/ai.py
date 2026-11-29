@@ -97,7 +97,8 @@ def provider_status() -> dict:
     if os.getenv('GROQ_API_KEY'):
         stt.append('groq')
     tts = []
-    if os.getenv('PIPER_MODEL_PATH') and _installed('piper') and Path(os.environ['PIPER_MODEL_PATH']).is_file():
+    model_path = os.getenv('PIPER_MODEL_PATH')
+    if model_path and _installed('piper') and Path(model_path).is_file() and Path(f'{model_path}.json').is_file():
         tts.append('piper')
     if shutil.which('espeak-ng'):
         tts.append('espeak')
@@ -357,9 +358,16 @@ async def transcribe(audio: bytes, filename: str = 'command.wav', lang: str = 'r
 
 @lru_cache(maxsize=1)
 def _piper_model(path: str):
-    from piper import PiperVoice
+    from onnxruntime import InferenceSession, SessionOptions
+    from piper import PiperConfig, PiperVoice
 
-    return PiperVoice.load(path)
+    options = SessionOptions()
+    options.intra_op_num_threads = 1
+    options.inter_op_num_threads = 1
+    options.add_session_config_entry('session.intra_op.allow_spinning', '0')
+    config = PiperConfig.from_dict(json.loads(Path(f'{path}.json').read_text(encoding='utf-8-sig')))
+    session = InferenceSession(path, sess_options=options, providers=['CPUExecutionProvider'])
+    return PiperVoice(session, config)
 
 
 @lru_cache(maxsize=128)
@@ -367,7 +375,10 @@ def _render_wav(text: str, model_path: str) -> bytes:
     with MODEL_LOCKS['piper'], io.BytesIO() as output:
         with wave.open(output, 'wb') as target:
             _piper_model(model_path).synthesize_wav(text, target)
-        return output.getvalue()
+        audio = output.getvalue()
+        if len(audio) <= 44:
+            raise ValueError('Piper returned no audio')
+        return audio
 
 
 def _espeak_wav(text: str) -> bytes:
@@ -390,13 +401,14 @@ async def synthesize(text: str, lang: str = 'ru') -> bytes:
     providers = provider_status()['tts']
     if not providers:
         raise VoiceError('Серверное озвучивание для выбранного языка не настроено.', 503)
-    try:
-        if 'piper' in providers:
-            return await asyncio.to_thread(_render_wav, text, os.environ['PIPER_MODEL_PATH'])
-        return await asyncio.to_thread(_espeak_wav, text)
-    except (ValueError, OSError, RuntimeError, ImportError, subprocess.SubprocessError, wave.Error) as error:
-        LOGGER.info('Speech synthesis unavailable (%s)', type(error).__name__)
-        raise VoiceError('Провайдер озвучивания временно недоступен.', 502) from error
+    for provider in providers:
+        try:
+            if provider == 'piper':
+                return await asyncio.to_thread(_render_wav, text, os.environ['PIPER_MODEL_PATH'])
+            return await asyncio.to_thread(_espeak_wav, text)
+        except Exception as error:
+            LOGGER.info('Speech synthesis with %s unavailable (%s)', provider, type(error).__name__)
+    raise VoiceError('Провайдер озвучивания временно недоступен.', 502)
 
 
 async def prewarm() -> None:

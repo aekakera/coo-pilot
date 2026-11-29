@@ -2,7 +2,7 @@
 
 Симулятор смены для второго трека хакатона Drivee. Водитель сравнивает заказы, меняет ставки и фильтры, смотрит спрос по зонам и отдаёт команды голосом. После смены можно выгрузить `log.csv`.
 
-[Открыть демосмену](https://drive-copilot.onrender.com/app) · [Скачать APK и установить](docs/ANDROID.md) · [Установить на iPhone через Safari](docs/PWA.md)
+[Открыть демосмену](https://drive-copilot.onrender.com/app) · [Установить на Android](docs/ANDROID.md) · [Установить веб-версию на iPhone](docs/PWA.md)
 
 В демосмену можно войти без аккаунта и кода. Во вкладке «Помощник» попробуйте «Бери» или «Только от 300 рублей и не дальше 3 км». Распознанная фраза появляется в субтитрах.
 
@@ -39,4 +39,4 @@ ts,speaker,order_id,action,bid,text,real_ts
 
 ## Проверки
 
-Запустите `python -m pytest -q` после установки `requirements-dev.txt`. GitHub Actions проверяет Python, сборку React и запуск контейнера. [Результаты тестов](docs/VERIFICATION.md) · [Замеры](research/verification.md) · [Технологии](research/technology.md)
+Запустите `python -m pytest -q` после установки `requirements-dev.txt`. GitHub Actions проверяет Python, сборку React и запуск контейнера. [Результаты тестов](docs/VERIFICATION.md) · [Замеры](research/verification.md) · [Голосовой тракт](research/mobile-voice.md)

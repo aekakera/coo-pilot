@@ -58,24 +58,8 @@ export function browserRecognitionAvailable(): boolean {
 }
 
 export function microphoneAvailable(): boolean {
-  return nativeMicrophoneAvailable()
-    || (typeof navigator.mediaDevices?.getUserMedia === 'function' && typeof window.AudioContext === 'function')
+  return typeof navigator.mediaDevices?.getUserMedia === 'function' && typeof window.AudioContext === 'function'
 }
-
-let androidMicrophone: MessagePort | undefined
-let microphoneRequest = 0
-
-export function nativeMicrophoneAvailable(): boolean {
-  return androidMicrophone !== undefined
-}
-
-window.addEventListener('message', event => {
-  if (window.top !== window || !window.isSecureContext || androidMicrophone
-      || (event.source !== null && event.source !== window)
-      || event.data !== 'drive:microphone:v1' || event.ports.length !== 1) return
-  androidMicrophone = event.ports[0]
-  androidMicrophone.start()
-})
 
 function findVoice(): SpeechSynthesisVoice | undefined {
   const voices = window.speechSynthesis?.getVoices().filter(voice => voice.lang.split(/[-_]/)[0].toLowerCase() === 'ru')
@@ -345,10 +329,6 @@ export class VoiceInput {
   private async startMicrophone(signal: AbortSignal): Promise<void> {
     const transcribe = this.options.transcribe
     if (!transcribe || !microphoneAvailable()) throw new Error('Микрофон доступен по HTTPS или на localhost при настроенном распознавании.')
-    if (androidMicrophone) {
-      this.startAndroidMicrophone(androidMicrophone, signal, this.receiveAudio(16000, signal, transcribe))
-      return
-    }
     // Create and resume during the driver gesture so browsers can unlock audio.
     const context = new AudioContext()
     this.context = context
@@ -397,39 +377,6 @@ export class VoiceInput {
       source.connect(processor).connect(silent)
     }
     this.options.onStatus?.('listening')
-  }
-
-  private startAndroidMicrophone(port: MessagePort, signal: AbortSignal, receive: (frame: Float32Array) => void) {
-    const id = String(++microphoneRequest)
-    const prefix = id + ':'
-    const timeout = window.setTimeout(() => this.fail('Микрофон Android не запустился. Нажмите ещё раз.'), 45000)
-    const handleMessage = ({ data }: MessageEvent) => {
-      if (typeof data !== 'string' || !data.startsWith(prefix)) return
-      const message = data.slice(prefix.length)
-      if (message === 'started') {
-        window.clearTimeout(timeout)
-        this.options.onStatus?.('listening')
-      } else if (message === 'paused') {
-        this.stop()
-      } else if (message.startsWith('error:')) {
-        this.fail(message.slice(6))
-      } else if (message.startsWith('pcm:')) {
-        const bytes = atob(message.slice(4))
-        const frame = new Float32Array(bytes.length / 2)
-        for (let index = 0; index < frame.length; index++) {
-          const sample = bytes.charCodeAt(index * 2) | (bytes.charCodeAt(index * 2 + 1) << 8)
-          frame[index] = (sample << 16 >> 16) / 32768
-        }
-        if (frame.length) receive(frame)
-      }
-    }
-    port.addEventListener('message', handleMessage)
-    signal.addEventListener('abort', () => {
-      window.clearTimeout(timeout)
-      port.removeEventListener('message', handleMessage)
-      port.postMessage('stop:' + id)
-    }, { once: true })
-    port.postMessage('start:' + id)
   }
 
   private receiveAudio(rate: number, signal: AbortSignal, transcribe: NonNullable<InputOptions['transcribe']>) {

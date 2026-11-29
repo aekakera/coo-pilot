@@ -7,7 +7,7 @@ import { DriverMap } from './DriverMap'
 import { Icon } from './Icon'
 import type { IconName } from './Icon'
 import { AISettings, Assistant, DemandBars, DemandTable, Diagnostics, Empty, History, Opportunity, OrderTable, Preferences, Section, Stat, money, time, zoneName } from './Panels'
-import { VoiceInput, VoiceOutput, browserRecognitionAvailable, microphoneAvailable, nativeMicrophoneAvailable } from './voice'
+import { VoiceInput, VoiceOutput, browserRecognitionAvailable, microphoneAvailable } from './voice'
 import type { VoiceStatus } from './voice'
 
 const pages = [
@@ -260,8 +260,7 @@ function App() {
     const { stt_provider } = state.profile
     const browserAvailable = browserRecognitionAvailable()
     const backends = state.diagnostics.stt
-    const useBackend = backends.length > 0 && microphoneAvailable()
-      && (nativeMicrophoneAvailable() || stt_provider !== 'browser' || !browserAvailable)
+    const useBackend = backends.length > 0 && microphoneAvailable() && (stt_provider !== 'browser' || !browserAvailable)
     const backendProvider = backends.includes(stt_provider) ? stt_provider : 'auto'
     if (!useBackend && !browserAvailable) {
       setSpeechCaption({ kind: 'unavailable', text: backends.length
