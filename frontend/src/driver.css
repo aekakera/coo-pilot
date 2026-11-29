@@ -9,7 +9,7 @@
   padding-top: env(safe-area-inset-top);
 }
 .driver-header { padding: 9px 16px 6px; display: flex; gap: 8px; align-items: center; min-height: 59px; background: var(--surface) }
-.driver-header h1 { font: 780 clamp(26px, 6.5vw, 32px)/1.1 var(--display-font); letter-spacing: -.048em; flex: 1 }
+.driver-header h1 { font: var(--weight-title) clamp(26px, 6.5vw, 32px)/1.1 var(--display-font); letter-spacing: -.028em; flex: 1 }
 .driver-header button, .voice-control button, .typed-command button {
   display: grid; place-items: center; border: 0; background: var(--raised);
   border-radius: 14px; min-height: 44px; min-width: 44px; position: relative;
@@ -19,7 +19,7 @@
 .driver-summary { display: grid; grid-template-columns: minmax(0,1fr) auto; background: var(--surface); border-bottom: 1px solid var(--quiet-line); margin: 0 -16px; padding: 3px 16px 9px }
 .driver-summary button { background: none; border: 0; display: flex; flex-direction: column; justify-content: center; gap: 3px; align-items: flex-start; padding: 0 3px; min-height: 44px }
 .driver-summary button + button { flex-direction: row; align-items: center; gap: 9px; background: var(--raised); border-radius: 14px; padding: 0 10px }
-.driver-summary strong { font-size: 19px; font-weight: 730; line-height: 1.15; display: flex; align-items: center; gap: 7px; letter-spacing: -.04em }
+.driver-summary strong { font-size: 19px; font-weight: var(--weight-value); line-height: 1.15; display: flex; align-items: center; gap: 7px; letter-spacing: -.028em }
 .driver-summary strong svg { color: var(--muted) }
 .driver-summary small, .voice-instruction { font-size: 12px; color: var(--muted) }
 .driver-switch { width: 42px; height: 25px; background: var(--raised); border: 1px solid var(--line); border-radius: 21px; display: block; padding: 2px; flex: none }
@@ -38,7 +38,7 @@
 .driver-feed { display: grid; gap: 10px }
 .driver-ticket { padding: 13px 14px; border: 1px solid var(--quiet-line); border-radius: 18px; background: var(--surface); text-align: left }
 .ticket-price { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px }
-.ticket-price > strong { font-size: 34px; line-height: 1; font-weight: 790; letter-spacing: -.067em }
+.ticket-price > strong { font-size: 34px; line-height: 1; font-weight: var(--weight-value); letter-spacing: -.028em }
 .ticket-price > span { font-size: 11px; font-weight: 620; color: var(--muted) }
 .ticket-price > .ticket-recommended { background: var(--soft-green); color: var(--accent-ink); padding: 6px 9px; border-radius: 8px }
 .driver-route { display: grid; gap: 2px; margin: 6px 0 7px; position: relative }
@@ -51,7 +51,7 @@
 .ticket-actions, .offer-choice { display: flex; gap: 7px; margin-top: 9px }
 .ticket-actions button, .driver-cta, .offer-choice button, .voice-actions button, .bid-slider button {
   border: 1px solid transparent; border-radius: 13px; background: var(--raised);
-  min-height: 46px; font-size: 14px; font-weight: 700; padding: 0 12px;
+  min-height: 46px; font-size: 14px; font-weight: var(--weight-emphasis); padding: 0 12px;
 }
 .ticket-actions button:first-child, .driver-cta, .offer-choice .driver-cta { color: var(--on-accent); background: var(--accent); border-color: var(--accent); flex: 1 }
 .ticket-actions button:last-child { width: 46px; display: grid; place-items: center; padding: 0 }
@@ -61,11 +61,11 @@
 }
 .driver-tabbar button { background: none; border: 0; min-height: 54px; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted); font-weight: 550 }
 .driver-tabbar button > span { width: 51px; height: 29px; display: grid; place-items: center; border-radius: 11px; border: 1px solid transparent }
-.driver-tabbar button[aria-current=page] { color: var(--accent-ink); font-weight: 730 }
+.driver-tabbar button[aria-current=page] { color: var(--accent-ink); font-weight: var(--weight-emphasis) }
 .driver-tabbar button[aria-current=page] > span { background: var(--soft-green) }
 .spoken-card { background: var(--soft-green); border: 1px solid var(--green-line); border-radius: 19px; padding: 17px; margin: 2px 0 12px }
 .spoken-card svg { color: var(--accent-ink); margin-bottom: 9px }
-.driver-app h2 { font: 720 18px/1.25 var(--display-font); letter-spacing: -.035em }
+.driver-app h2 { font: var(--weight-title) 18px/1.25 var(--display-font); letter-spacing: -.02em }
 .spoken-card p, .bid-details p { font-size: 14px; line-height: 1.45; margin-top: 5px }
 .driver-metrics { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); border-top: 1px solid var(--quiet-line); padding: 8px 0 1px; margin-top: 11px }
 .driver-metrics > div { display: flex; align-items: center; flex-direction: column; gap: 2px; text-align: center }
@@ -108,7 +108,7 @@
 .bid-advice span { flex: 1; text-align: left; font-weight: 650 }
 .bid-slider, .bid-details { border: 1px solid var(--line); border-radius: 19px; padding: 15px; background: var(--surface) }
 .bid-slider > div { display: flex; align-items: center; justify-content: space-between; margin: 15px 0 }
-.bid-slider label { font-weight: 780; font-size: 32px; letter-spacing: -.05em }
+.bid-slider label { font-weight: var(--weight-value); font-size: 32px; letter-spacing: -.028em }
 .bid-slider label input { font: inherit; text-align: right; width: 5.4ch; border: 0; appearance: textfield; background: transparent; color: inherit }
 .bid-slider input::-webkit-inner-spin-button { appearance: none }
 .bid-slider input[type=range] { width: 100%; accent-color: var(--accent-ink); min-height: 32px }
@@ -118,7 +118,7 @@
 .view-offer .bid-details .driver-map { margin-top: 10px }
 .history-totals { display: grid; grid-template-columns: repeat(2,1fr); gap: 16px; padding: 15px; background: var(--surface); border: 1px solid var(--line); border-radius: 17px }
 .history-totals span { font-size: 13px; color: var(--muted) }
-.history-totals strong { display: block; color: var(--ink); font-size: 28px; font-weight: 775; letter-spacing: -.06em }
+.history-totals strong { display: block; color: var(--ink); font-size: 28px; font-weight: var(--weight-value); letter-spacing: -.028em }
 .export-log { min-height: 46px; color: var(--accent-ink); font-weight: 650 }
 .mobile-sim { display: grid; gap: 16px }
 .mobile-sim label, .mobile-sim select { display: block; margin: 6px 0; width: 100% }
