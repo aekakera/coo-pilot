@@ -10,7 +10,7 @@
 | Сайт и PWA | React, TypeScript, Vite, Leaflet. Service Worker хранит оболочку. Заказы и голос требуют сети. [Установка на iPhone](docs/PWA.md) |
 | iOS | Исходники SwiftUI для iOS 16+ в `ios/`. Проверены синтаксис, структура Xcode-проекта и ресурсы. Сборка и микрофон требуют проверки на macOS и iPhone. [Сборка](ios/README.md) |
 | Сервер | FastAPI моделирует смену, отправляет обновления по WebSocket и хранит импорт, фильтры и журнал в SQLite. Развёртывание через Docker |
-| Голос публичного демо | Русский Zipformer распознаёт WAV. Piper Dmitri синтезирует ответ, eSpeak NG служит резервом. Android может использовать русский системный голос. [Голосовой тракт](research/mobile-voice.md) |
+| Голос публичного демо | Русский Zipformer распознаёт WAV. Ответ озвучивает женский голос VITS, eSpeak NG служит резервом. Android может использовать установленный на устройстве русский голос при ошибке серверной озвучки. [Голосовой тракт](research/mobile-voice.md) |
 | Языковые модели | Ollama, Groq и OpenRouter подключаются отдельно. В публичном демо они выключены. Распространённые команды, включая сравнение заказов, обрабатывает сервер без LLM. [Настройка](API_KEYS.md) |
 
 [Публичная демосмена](https://drive-copilot.onrender.com/) · [Пульт смены](https://drive-copilot.onrender.com/?view=dashboard) · [APK](https://github.com/aekakera/drive-copilot/releases/latest)

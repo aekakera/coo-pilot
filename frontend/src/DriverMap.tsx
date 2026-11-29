@@ -69,13 +69,15 @@ function MapPanel({ demand, order, compact }: { demand: State['demand']; order?:
     L.control.zoom({position:'topright', zoomInTitle:'Приблизить', zoomOutTitle:'Отдалить'}).addTo(instance)
     L.tileLayer(tileUrl, { attribution, maxZoom: 19, referrerPolicy: 'strict-origin-when-cross-origin' })
       .on('tileerror', () => setTileError(true)).on('tileload', () => setTileError(false)).addTo(instance)
-    const observer = new ResizeObserver(() => instance.invalidateSize({pan:false}))
+    const observer = new ResizeObserver(() => {
+      if (map.current === instance) instance.invalidateSize({ pan: false })
+    })
     observer.observe(container.current)
     instance.on('dragstart', () => setInitialView(false))
     return () => {
       observer.disconnect()
-      instance.remove()
       map.current = null
+      instance.stop().remove()
       request.current?.abort()
       if (gpsWatch.current !== null) navigator.geolocation.clearWatch(gpsWatch.current)
     }
@@ -109,8 +111,8 @@ function MapPanel({ demand, order, compact }: { demand: State['demand']; order?:
     const layer = L.layerGroup().addTo(instance)
     if (start) pin(layer, start, manual ? 'Начало маршрута' : 'Подача', '#146414')
     if (end) pin(layer, end, manual ? 'Конец маршрута' : 'Назначение', '#373c46')
-    if (!manual && start && end) instance.fitBounds([start, end], { padding:[24,24], maxZoom:15 })
-    else if (!manual && (start || end)) instance.setView((start || end)!, 15)
+    if (!manual && start && end) instance.fitBounds([start, end], { padding: [24, 24], maxZoom: 15, animate: false })
+    else if (!manual && (start || end)) instance.setView((start || end)!, 15, { animate: false })
     request.current?.abort()
     setRoad(null)
     setLoading(false)
@@ -122,7 +124,7 @@ function MapPanel({ demand, order, compact }: { demand: State['demand']; order?:
     const instance = map.current
     if (!instance || !road) return
     const line = L.polyline(road.points, { className:'map-path', color:'#146414', weight:5, opacity:.9 }).addTo(instance)
-    instance.fitBounds(line.getBounds(), { padding:[22,22], maxZoom:16 })
+    instance.fitBounds(line.getBounds(), { padding: [22, 22], maxZoom: 16, animate: false })
     return () => { line.remove() }
   }, [road])
 
