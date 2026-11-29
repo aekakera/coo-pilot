@@ -115,7 +115,7 @@ function activityName(speaker: string) {
 }
 
 export function History({ history, compact = false }: { history: HistoryItem[]; compact?: boolean }) {
-  if (!history.length) return <Empty icon="history" title="Пока тихо">Реплики Copilot и ваши команды появятся здесь.</Empty>
+  if (!history.length) return <Empty icon="history" title="Команд пока нет"/>
   const items = [...history].reverse()
   return <ol className={`history-list ${compact ? 'compact' : ''}`}>
     {(compact ? items.slice(0, 4) : items).map((item, index) => <li key={`${item.ts}-${item.real_ts}-${index}`}>

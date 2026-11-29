@@ -28,6 +28,7 @@ load_dotenv(ROOT / ".env")
 COOKIE = "drive_session"
 MAX_UPLOAD = 256_000_000
 DIST = ROOT / "frontend" / "dist"
+DEFAULT_DEMO_SHIFT = "102"
 
 
 def store_path():
@@ -103,7 +104,7 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
             response.set_cookie(COOKIE, key, httponly=True, samesite="strict", max_age=2592000,
                                 secure=request.url.scheme == "https")
         if key not in sessions:
-            shift = app.state.store.select_shift("demo", "101")
+            shift = app.state.store.select_shift("demo", DEFAULT_DEMO_SHIFT)
             sessions[key] = Replay(app.state.store, app.state.rules, key, shift)
             if demo_only and len(sessions) > 128:
                 sessions.popitem(last=False)

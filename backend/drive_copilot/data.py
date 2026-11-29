@@ -9,6 +9,7 @@ import sqlite3
 import zipfile
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
@@ -137,6 +138,7 @@ class Store:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS datasets (id TEXT PRIMARY KEY, name TEXT, demo INTEGER, has_bids INTEGER);
+                CREATE TABLE IF NOT EXISTS demo_seed (id INTEGER PRIMARY KEY CHECK (id = 1), digest TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS profiles (session_id TEXT PRIMARY KEY, data TEXT);
                 CREATE TABLE IF NOT EXISTS events (run_id TEXT, seq INTEGER, data TEXT, PRIMARY KEY(run_id, seq));
             """)
@@ -156,11 +158,26 @@ class Store:
         try:
             with csv_inputs(source) as (files, open_csv), self.connect() as db:
                 db.execute("BEGIN IMMEDIATE")
-                if demo and db.execute("SELECT 1 FROM datasets WHERE id='demo'").fetchone():
-                    return dataset
                 missing = REQUIRED - files.keys()
                 if missing:
                     raise DatasetError("Нет обязательных файлов: " + ", ".join(f"{f}.csv" for f in sorted(missing)))
+                if demo:
+                    digest = sha256()
+                    for kind, file in sorted(files.items()):
+                        file_digest = sha256()
+                        with open_csv(file) as stream:
+                            for chunk in iter(lambda: stream.read(65536), ""):
+                                file_digest.update(chunk.encode("utf-8"))
+                        digest.update(kind.encode("ascii") + b"\0" + file_digest.digest())
+                    revision = digest.hexdigest()
+                    saved = db.execute("SELECT digest FROM demo_seed WHERE id=1").fetchone()
+                    if db.execute("SELECT 1 FROM datasets WHERE id='demo'").fetchone():
+                        if saved and saved["digest"] == revision:
+                            return dataset
+                        # Replace the bundled fixture in this transaction. Imported shifts, profiles and logs use separate tables.
+                        for kind in (*SCHEMAS, "bid_evidence"):
+                            db.execute(f"DROP TABLE IF EXISTS {table(dataset, kind)}")
+                        db.execute("DELETE FROM datasets WHERE id='demo'")
                 for kind, columns in SCHEMAS.items():
                     target = table(dataset, kind)
                     db_columns = columns + GEO_COLUMNS.get(kind, ())
@@ -200,6 +217,8 @@ class Store:
                 self._bid_evidence(db, dataset)
                 has_bids = db.execute(f"SELECT 1 FROM {table(dataset, 'bids')} LIMIT 1").fetchone() is not None
                 db.execute("INSERT INTO datasets VALUES (?,?,?,?)", (dataset, name[:100], demo, has_bids))
+                if demo:
+                    db.execute("INSERT OR REPLACE INTO demo_seed VALUES (1, ?)", (revision,))
         except (UnicodeError, csv.Error, zipfile.BadZipFile, sqlite3.IntegrityError, OverflowError) as exc:
             raise DatasetError(f"Не удалось импортировать CSV: {exc}") from exc
         return dataset

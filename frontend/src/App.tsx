@@ -104,6 +104,19 @@ function ShiftProgress({ state }: { state: State }) {
   return <div className="shift-progress"><div className="progress-line" role="progressbar" aria-label={'Ход смены'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)}><i style={{ width: `${percent}%` }}/></div><div className="range-label numeric"><span>{time(state.shift.shift_start).slice(0, 5)}</span><span>{time(state.shift.shift_end).slice(0, 5)}</span></div></div>
 }
 
+function DemoWalkthrough({ state }: { state: State }) {
+  if (!state.shift.demo || state.shift.shift_id !== '102') return null
+  return <details className="diagnostic-note">
+    <summary>Как проверить демосмену</summary>
+    <ol>
+      <li>Пока смена на паузе, откройте уведомление и карту заказа за 540 ₽.</li>
+      <li>Включите микрофон. Спросите «Где больше заказов?», затем скажите «Бери».</li>
+      <li>Откройте заказ за 340 ₽ и предложите свою цену. Задайте фильтр «от 400 рублей и до 3 км».</li>
+      <li>Запустите смену. Проверьте поездку в истории и скачайте log.csv.</li>
+    </ol>
+  </details>
+}
+
 function Playback({ state, busy, onChange }: { state: State; busy: boolean; onChange: (action: PlaybackAction, speed?: number) => void }) {
   const finished = state.progress >= 1
   const restart = 'Перезапустить смену'
@@ -391,7 +404,7 @@ function App() {
       togglePlayback={() => changePlayback(state.playing ? 'pause' : 'play')} command={sendCommand}
       mic={micActive} toggleMic={() => void toggleMic()} voiceLabel={voicePrompt} reply={lastResponse}
       feedback={feedback} filters={profilePanel} voice={voicePanel}
-      simulation={<div className="mobile-sim"><p>{state.shift.dataset_name} · {time(state.now)}</p><label>Смена<select value={shiftKey(state.shift)} onChange={changeShift} disabled={busy}>{shifts.map(s => <option key={shiftKey(s)} value={shiftKey(s)}>{s.dataset_name || s.dataset} · {s.shift_id}</option>)}</select></label><Playback state={state} busy={busy} onChange={changePlayback}/><ShiftProgress state={state}/></div>}/>{captions}</>
+      simulation={<div className="mobile-sim"><p>{state.shift.dataset_name} · {time(state.now)}</p><label>Смена<select value={shiftKey(state.shift)} onChange={changeShift} disabled={busy}>{shifts.map(s => <option key={shiftKey(s)} value={shiftKey(s)}>{s.dataset_name || s.dataset} · {s.shift_id}</option>)}</select></label><Playback state={state} busy={busy} onChange={changePlayback}/><ShiftProgress state={state}/><DemoWalkthrough state={state}/></div>}/>{captions}</>
   }
   return <div className={`app-shell ${driverMode ? 'driver-mode' : ''}`}>
     {!driverMode && <aside className={`sidebar ${drawer ? 'open' : ''}`}>
@@ -409,7 +422,7 @@ function App() {
       <main className="workspace-content">
         <div className="page-heading"><div>{activePage === 'shift' && state && <div className="shift-state"><span className={`status-dot ${state.playing ? 'green' : ''}`}/>{state.playing ? 'Смена идёт' : state.progress >= 1 ? 'Смена завершена' : 'Смена на паузе'}{state.shift.demo && <span className="demo-chip">{'Демо-данные'}</span>}</div>}<h1>{driverMode ? 'Водительский режим' : activeTitle}</h1></div>{!driverMode && state && !state.diagnostics.demo_only && (activePage === 'shift' || activePage === 'simulator') && <ImportButton busy={busy} onImport={importFile}/>} {!driverMode && activePage === 'history' && <ExportButton/>}</div>
         {feedback}
-        {!state ? <Section title="Симулятор"><Empty icon="wheel" title={sessionError ? 'Нет связи с сервером' : 'Подключаемся к смене'}>{sessionError ? 'После восстановления соединения данные загрузятся автоматически.' : 'Загружаем данные симулятора.'}</Empty></Section> : <>
+        {!state ? <Section title="Симулятор"><Empty icon="wheel" title={sessionError ? 'Нет связи с сервером' : 'Открываем смену…'} /></Section> : <>
           {(activePage === 'shift' || activePage === 'simulator') && <section className="shift-card" aria-label="Управление сменой">
             <div className="shift-card-inner"><div className="clock-block"><span>{'Время смены'}</span><strong className="numeric">{time(state.now)}</strong></div>
               {!driverMode && <div className="shift-identity"><label htmlFor="shift-select">{'Смена'}</label><select id="shift-select" value={shiftKey(state.shift)} disabled={busy} onChange={changeShift}>{!shifts.some(shift => shiftKey(shift) === shiftKey(state.shift)) && <option value={shiftKey(state.shift)}>{state.shift.shift_id}</option>}{shifts.map(shift => <option key={shiftKey(shift)} value={shiftKey(shift)}>{shift.demo || shift.dataset === 'demo' ? `${'Демо'} · ` : shift.dataset_name ? `${shift.dataset_name} · ` : ''}{shift.shift_id}</option>)}</select></div>}
@@ -427,7 +440,7 @@ function App() {
             </div>
           </>}
 
-          {activePage === 'simulator' && <div className="page-columns"><Section title="Параметры смены"><dl className="diagnostics-list"><div><dt>Набор данных</dt><dd>{state.shift.dataset_name || state.shift.dataset}</dd></div><div><dt>Идентификатор</dt><dd>{state.shift.shift_id}</dd></div><div><dt>Водитель</dt><dd>{state.shift.driver_id}</dd></div><div><dt>Начало</dt><dd>{state.shift.shift_start}</dd></div><div><dt>Конец</dt><dd>{state.shift.shift_end}</dd></div></dl></Section><Section title="Журнал смены" action={<ExportButton/>}><History history={state.history} compact/></Section></div>}
+          {activePage === 'simulator' && <div className="page-columns"><Section title="Параметры смены"><dl className="diagnostics-list"><div><dt>Набор данных</dt><dd>{state.shift.dataset_name || state.shift.dataset}</dd></div><div><dt>Идентификатор</dt><dd>{state.shift.shift_id}</dd></div><div><dt>Водитель</dt><dd>{state.shift.driver_id}</dd></div><div><dt>Начало</dt><dd>{state.shift.shift_start}</dd></div><div><dt>Конец</dt><dd>{state.shift.shift_end}</dd></div></dl><DemoWalkthrough state={state}/></Section><Section title="Журнал смены" action={<ExportButton/>}><History history={state.history} compact/></Section></div>}
           {activePage === 'orders' && <div className="flow"><Section title="Доступные заказы" action={<span className="tag">{state.orders.length}</span>}><OrderTable orders={state.orders} current={order?.order_id} onSelect={selectOrder}/></Section><Section title="Смарт-уведомления" action={<span className="tag">{state.notifications.length}</span>}>{state.notifications.length ? <OrderTable orders={state.notifications} onSelect={selectOrder}/> : <Empty icon="bolt" title="Нет активных уведомлений"/>}</Section></div>}
           {activePage === 'demand' && <div className="flow"><DriverMap state={state} order={order}/><Section title="Зоны с наибольшим спросом"><DemandBars demand={state.demand} zone={state.zone}/></Section><Section title="Данные по зонам"><DemandTable demand={state.demand}/></Section></div>}
           {activePage === 'history' && <Section title="Журнал взаимодействия"><History history={state.history}/></Section>}

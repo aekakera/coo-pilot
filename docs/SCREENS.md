@@ -18,4 +18,4 @@
 | Сайт на компьютере | [Пульт](screens/12-web.png) |
 | Маршрут между двумя точками | [Проверка маршрута в Якутске](screens/13-route.png) |
 
-На скриншотах синтетическая смена. [Режим водителя Drivee](https://drivee.com/blog/tpost/start-v-drivee) · [Выбор цены в Drivee](https://drivee.com/app)
+Скриншоты сделаны на смене № 101. Для проверки голосовых команд, уведомлений и маршрута откройте смену № 102. [Порядок проверки](../README.md#как-проверить-демосмену) · [Режим водителя Drivee](https://drivee.com/blog/tpost/start-v-drivee) · [Выбор цены в Drivee](https://drivee.com/app)

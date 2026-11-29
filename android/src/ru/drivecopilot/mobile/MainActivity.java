@@ -73,7 +73,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     private String connectionError = "", reply = "", caption = "", captionTitle = "", signature = "";
     private LinearLayout root, header, body, footer, banner, captionRow;
     private ScrollView scroll;
-    private TextView captionLabel, captionValue, micLabel;
+    private TextView captionLabel, captionValue, micLabel, shiftClock;
     private LinearLayout mapDemand;
     private View micButton;
     private NativeDriverMap map;
@@ -445,7 +445,8 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         JSONObject selected = currentOrder();
         switch (screen) {
             case ORDERS: return screen + "|" + state.optBoolean("playing") + "|" + (state.optDouble("progress", 0) >= 1)
-                    + "|" + array(state, "orders") + "|" + object(state, "recommendation").optString("order_id");
+                    + "|" + array(state, "orders") + "|" + array(state, "notifications").length()
+                    + "|" + object(state, "recommendation").optString("order_id");
             case ASSISTANT: return screen + "|" + object(state, "recommendation").toString() + "|" + reply;
             case MAP: return screen + "|" + array(state, "demand").toString() + mapOrder() + "|" + state.optString("zone");
             case ORDER: return screen + "|" + orderId + "|" + selected;
@@ -464,7 +465,11 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
 
     private void updateContent(boolean force, boolean preserveScroll) {
         String next = contentSignature();
-        if (!force && signature.equals(next)) return;
+        if (!force && signature.equals(next)) {
+            if (screen == Screen.SHIFT && shiftClock != null && state != null)
+                shiftClock.setText(shiftTime());
+            return;
+        }
         signature = next;
         if (screen == Screen.MAP && map != null && map.getParent() == body && state != null && !force) {
             map.setProjection(state, mapOrder());
@@ -473,6 +478,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         }
         int y = preserveScroll ? scroll.getScrollY() : 0;
         if (map != null) { map.close(); map = null; }
+        shiftClock = null;
         body.removeAllViews();
         if (state == null && screen != Screen.SETTINGS) {
             placeholder(attempted ? "Не удалось открыть смену" : "Открываем смену…", connectionError);
@@ -511,10 +517,12 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         else ui.tappable(shift, ui.accent, 14, false, () -> navigate(Screen.SHIFT));
         shift.setContentDescription(finished ? "Смена завершена. Открыть симулятор" : playing ? "На линии. Поставить на паузу" : "На паузе. Запустить смену");
         ui.add(body, shift, 0);
+        int notifications = array(state, "notifications").length();
+        if (notifications > 0) setting("Уведомления", Integer.toString(notifications), () -> navigate(Screen.ALERTS));
 
         JSONArray orders = array(state, "orders");
         LinearLayout heading = ui.row();
-        heading.addView(ui.text("Подходящие заказы", 19, ui.text, true), new LinearLayout.LayoutParams(0, WRAP, 1));
+        heading.addView(ui.text("В ленте", 19, ui.text, true), new LinearLayout.LayoutParams(0, WRAP, 1));
         heading.addView(ui.text(Integer.toString(orders.length()), 14, ui.muted, false));
         ui.add(body, heading, 17);
         if (orders.length() == 0) placeholder("Заказов пока нет", playing || finished ? "" : "Запустите смену, чтобы увидеть ленту.");
@@ -546,6 +554,10 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         ui.add(ticket, price, 0);
         addStops(ticket, order);
         ui.add(ticket, ui.text(tripText(order), 13, ui.muted, false), 9);
+        if (!order.optBoolean("eligible", true)) {
+            String reason = array(order, "reasons").optString(0, "");
+            if (!reason.isEmpty()) ui.add(ticket, ui.text(reason, 13, ui.muted, false), 5);
+        }
         ui.add(body, ticket, 4);
     }
 
@@ -788,13 +800,30 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         JSONObject shift = object(state, "shift");
         heading(shift.optString("dataset_name", "Смена"), 0);
         ui.add(body, ui.text("Смена № " + shift.optString("shift_id", "—"), 15, ui.muted, false), 6);
-        ui.add(body, ui.text(time(state.optString("now")), 39, ui.text, true), 10);
+        shiftClock = ui.text(shiftTime(), 39, ui.text, true);
+        ui.add(body, shiftClock, 10);
         boolean playing = state.optBoolean("playing");
         ui.add(body, ui.button(playing ? "Пауза" : "Запустить смену", true, () -> playback(playing ? "pause" : "play", 1)), 16);
         ui.add(body, ui.button("Начать заново", false, () -> playback("restart", 1)), 8);
         setting("Скорость", state.optDouble("speed", 1) + "×", this::speedDialog);
         setting("Выбрать смену", "", this::shiftDialog);
+        if (shift.optBoolean("demo") && "102".equals(shift.optString("shift_id")))
+            setting("Как проверить демосмену", "", this::showDemoHelp);
         if (!object(state, "diagnostics").optBoolean("demo_only", true)) setting("Импортировать ZIP", "", this::pickArchive);
+    }
+
+    private void showDemoHelp() {
+        new AlertDialog.Builder(this).setTitle("Как проверить демосмену")
+                .setMessage("1. Пока смена на паузе, откройте уведомление и карту заказа за 540 ₽.\n\n"
+                        + "2. Включите микрофон. Спросите «Где больше заказов?», затем скажите «Бери». Проверьте субтитры и звук.\n\n"
+                        + "3. В ленте откройте заказ за 340 ₽ и предложите свою цену. Задайте фильтр «от 400 рублей и до 3 км».\n\n"
+                        + "4. Запустите смену. В «Итогах» проверьте завершённую поездку и скачайте log.csv.")
+                .setPositiveButton("Закрыть", null).show();
+    }
+
+    private String shiftTime() {
+        String value = state.optString("now");
+        return value.length() >= 19 ? value.substring(11, 19) : time(value);
     }
 
     private void toggleMic() {

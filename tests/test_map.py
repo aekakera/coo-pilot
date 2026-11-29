@@ -15,7 +15,7 @@ def test_imported_points_respect_publication_time(tmp_path):
                             ("zone_demand", {"zone_lat": "62.1", "zone_lon": "129.6"})):
         with (demo / f"{filename}.csv").open(encoding="utf-8") as src, (source / f"{filename}.csv").open("w", newline="", encoding="utf-8") as dst:
             reader = csv.DictReader(src)
-            writer = csv.DictWriter(dst, fieldnames=[*reader.fieldnames, *extra])
+            writer = csv.DictWriter(dst, fieldnames=list(dict.fromkeys([*reader.fieldnames, *extra])))
             writer.writeheader()
             writer.writerows({**row, **extra} for row in reader)
     store = Store(tmp_path / "map.sqlite")

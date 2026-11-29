@@ -1,13 +1,14 @@
 import csv
 import io
 import json
+import shutil
 from datetime import UTC, datetime, timedelta
 from zipfile import ZipFile
 
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.drive_copilot.data import ROOT, Store, parse_time
+from backend.drive_copilot.data import ROOT, DatasetError, Store, parse_time
 from backend.drive_copilot.main import create_app
 from backend.drive_copilot.rules import Rules
 from backend.drive_copilot.simulator import LOG_FIELDS, Replay
@@ -69,6 +70,66 @@ def test_earnings_only_for_matching_completed_historical_bid(replay):
     replay.command({"action": "bid", "value": 555}, "ставь 555", "1247", None)
     at(replay, 708)
     assert replay.stats()["earnings"] is None
+
+
+def test_walkthrough_gives_time_to_check_each_feature(client, replay):
+    first = client.get("/api/state").json()
+    assert first["shift"]["shift_id"] == "102"
+    assert first["playing"] is False
+    assert first["recommendation"]["order_id"] == "1265"
+    assert first["recommendation"]["pickup_lat"] is not None
+    assert [row["order_id"] for row in first["notifications"]] == ["1268"]
+    assert first["demand"][0]["zone"] == "22"
+
+    demo = Replay(replay.store, Rules(), "walkthrough", replay.store.select_shift("demo", "102"))
+    demo.command({"action": "accept"}, "бери", None, None)
+    demo.command({"action": "set_filters", "min_fare": 400, "max_pickup_km": 3}, "от 400 рублей и до 3 км", None, None)
+    demo.tick()
+    assert demo.visible["1265"]["decision"] == "bid"
+    assert not demo.visible["1266"]["eligible"]
+    assert not demo.visible["1267"]["eligible"]
+    assert all(not {"final_price", "status", "done_ts"} & row.keys() for row in demo.visible.values())
+
+    at(demo, 7)
+    assert "1268" in demo.visible
+    at(demo, 8)
+    assert "1268" not in demo.visible
+    at(demo, 15)
+    assert demo.demand[0]["zone"] == "15"
+    assert "1269" not in demo.visible
+    at(demo, 30)
+    assert demo.recommendation()["order_id"] == "1269"
+    at(demo, 139)
+    assert demo.stats()["earnings"] is None
+    at(demo, 140)
+    assert demo.stats()["earnings"] == 540
+
+
+def test_bundle_update_keeps_existing_data_and_rolls_back_invalid_demo(tmp_path):
+    source = ROOT / "data" / "demo"
+    store = Store(tmp_path / "demo.sqlite")
+    store.import_data(source, "Sample", demo=True)
+    imported = store.import_data(source, "Imported")
+    with store.connect() as db:
+        db.execute("DELETE FROM demo_seed")
+        db.execute('DELETE FROM d_demo_shifts WHERE shift_id=?', ("102",))
+        db.execute("INSERT INTO profiles VALUES (?, ?)", ("driver", '{"min_fare": 400}'))
+        db.execute("INSERT INTO events VALUES (?, ?, ?)", ("saved-log", 1, '{}'))
+
+    broken = tmp_path / "broken"
+    shutil.copytree(source, broken)
+    (broken / "orders.csv").write_text("order_id\n1\n", encoding="utf-8")
+    with pytest.raises(DatasetError):
+        store.import_data(broken, "Broken", demo=True)
+    assert store.select_shift("demo", "101")
+
+    assert store.import_data(source, "Sample", demo=True) == "demo"
+    assert store.select_shift("demo", "102")
+    assert store.select_shift(imported, "101")
+    assert store.import_data(source, "Sample", demo=True) == "demo"
+    with store.connect() as db:
+        assert db.execute("SELECT data FROM profiles WHERE session_id='driver'").fetchone()[0] == '{"min_fare": 400}'
+        assert db.execute("SELECT seq FROM events WHERE run_id='saved-log'").fetchone()[0] == 1
 
 
 def test_check_prevents_expired_speech_and_repeat_recommendation(replay):
@@ -149,4 +210,4 @@ def test_invalid_archive_rolls_back(client):
         output.writestr("orders.csv", "order_id\n456\n")
     result = client.post("/api/import", files={"file": ("bad.zip", invalid.getvalue(), "application/zip")})
     assert result.status_code == 422
-    assert len(client.get("/api/shifts").json()["shifts"]) == 1
+    assert {row["shift_id"] for row in client.get("/api/shifts").json()["shifts"]} == {"101", "102"}

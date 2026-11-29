@@ -34,6 +34,7 @@ function OrderTicket({ order, expanded, busy, recommended, onOpen, onAccept }: {
     <div className="ticket-price"><strong>{money(order.price)}</strong><span className={recommended ? 'ticket-recommended' : ''}>{recommended ? 'Совет помощника' : '№ ' + order.order_id}</span></div>
     <Route order={order}/>
     {expanded ? <Metrics order={order}/> : <><p className="pickup-line"><Icon name="wheel" size={15}/>{km(order.pickup_m)} до подачи</p>
+      {!order.eligible && order.reasons[0] && <p className="pickup-line">{order.reasons[0]}</p>}
       <div className="ticket-actions"><button disabled={busy || !!order.decision} onClick={onAccept}>{order.decision === 'bid' ? 'Ставка записана' : order.decision === 'skip' ? 'Пропущен' : 'Принять'}</button><button onClick={onOpen} aria-label={'Детали заказа ' + order.order_id}><Icon name="forward"/></button></div></>}
   </article>
 }
