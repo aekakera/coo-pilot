@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import re
+from collections import OrderedDict
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from threading import RLock
@@ -74,7 +75,7 @@ def validate_real(value):
 
 
 def create_app(location: Path | None = None, *, demo_only: bool = False):
-    sessions: dict[str, Replay] = {}
+    sessions: OrderedDict[str, Replay] = OrderedDict()
     lock = RLock()
 
     @asynccontextmanager
@@ -104,6 +105,10 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
         if key not in sessions:
             shift = app.state.store.select_shift("demo", "101")
             sessions[key] = Replay(app.state.store, app.state.rules, key, shift)
+            if demo_only and len(sessions) > 128:
+                sessions.popitem(last=False)
+        elif demo_only:
+            sessions.move_to_end(key)
         return sessions[key]
 
     def project(replay):
@@ -124,10 +129,12 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
 
     @app.get("/api/shifts")
     def shifts():
-        return {"shifts": app.state.store.list_shifts()}
+        return {"shifts": app.state.store.list_shifts("demo" if demo_only else None)}
 
     @app.post("/api/shift")
     def select_shift(selection: Selection, request: Request, response: Response):
+        if demo_only and selection.dataset != "demo":
+            raise HTTPException(404, "Доступны демонстрационные смены.")
         try:
             shift = app.state.store.select_shift(selection.dataset, selection.shift_id)
         except DatasetError as exc:
@@ -194,7 +201,8 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
             original_id = focus["order_id"] if focus else None
         intent = await ai.resolve_command(text, context)
         with lock:
-            if sessions[replay.session_id].run_id != run_id:
+            current = sessions.get(replay.session_id)
+            if current is None or current.run_id != run_id:
                 raise HTTPException(409, "Смена изменилась во время обработки команды.")
             order_id = cmd.order_id or (intent or {}).get("order_id") or original_id
             return replay.command(intent, text, order_id, driver_end, focus_locked=True) | {
@@ -246,7 +254,8 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
 
     def websocket_projection(key):
         with lock:
-            return project(sessions[key])
+            replay = sessions.get(key)
+            return project(replay) if replay else None
 
     @app.websocket("/api/ws")
     async def websocket(socket: WebSocket):
@@ -258,7 +267,11 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
         previous = None
         try:
             while True:
-                current = json.dumps(await run_in_threadpool(websocket_projection, key), ensure_ascii=False)
+                state = await run_in_threadpool(websocket_projection, key)
+                if state is None:
+                    await socket.close(code=1008)
+                    return
+                current = json.dumps(state, ensure_ascii=False)
                 if current != previous:
                     await socket.send_text(current)
                     previous = current

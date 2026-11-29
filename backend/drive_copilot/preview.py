@@ -1,15 +1,15 @@
-"""Access-controlled entry point for a demo-only installation behind HTTPS."""
+"""Isolated public or code-protected demonstration behind HTTPS."""
 import os
 import secrets
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from hmac import compare_digest
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from starlette.requests import HTTPConnection, Request
 from starlette.middleware.gzip import GZipMiddleware
-from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from .main import create_app
 
@@ -26,13 +26,18 @@ maxlength="128"></label><button>Открыть смену</button></form></main>
 
 class DemoAccess:
     def __init__(self, backend, code):
-        if len(code) < 16:
+        if code is not None and len(code) < 16:
             raise ValueError("Set DRIVE_DEMO_CODE to at least 16 characters.")
         self.backend = backend
-        self.code = code.encode()
-        self.sessions = {}
+        self.code = code.encode() if code is not None else None
+        self.sessions = OrderedDict()
         self.attempts = deque()
         self.posts = deque()
+
+    @staticmethod
+    def set_access_cookie(response, ticket):
+        response.set_cookie("drive_access", ticket, httponly=True, secure=True, samesite="lax",
+                            max_age=7 * 24 * 3600)
 
     @staticmethod
     def allowed(rate, count):
@@ -51,7 +56,12 @@ class DemoAccess:
         address = conn.url.path
         method = scope.get("method")
         ws = scope["type"] == "websocket"
-        session = self.sessions.get(conn.cookies.get("drive_access"))
+        ticket = conn.cookies.get("drive_access")
+        session = self.sessions.get(ticket)
+        public = self.code is None
+        new_session = public and not session and address == "/api/state" and method == "GET"
+        if public and session:
+            self.sessions.move_to_end(ticket)
         origin = conn.headers.get("origin")
         cross_site = origin and urlsplit(origin).netloc != conn.headers.get("host")
         if ws:
@@ -67,6 +77,8 @@ class DemoAccess:
             if not length.isdigit() or int(length) > max_length:
                 return await JSONResponse({"detail": "Слишком большой запрос."}, 413)(scope, receive, send)
             if address == "/access":
+                if public:
+                    return await RedirectResponse("/app", status_code=303)(scope, receive, send)
                 if not self.allowed(self.attempts, 30):
                     response = HTMLResponse("Повторите вход через минуту.", 429)
                 else:
@@ -80,23 +92,40 @@ class DemoAccess:
                         ticket = conn.cookies["drive_access"] if session else secrets.token_urlsafe(32)
                         self.sessions.setdefault(ticket, uuid4().hex)
                         response = RedirectResponse("/app", status_code=303)
-                        response.set_cookie("drive_access", ticket, httponly=True, secure=True, samesite="lax",
-                                            max_age=7 * 24 * 3600)
+                        self.set_access_cookie(response, ticket)
                 response.headers["Cache-Control"] = "no-store"
                 return await response(scope, receive, send)
             if session and not self.allowed(self.posts, 180):
                 return await JSONResponse({"detail": "Повторите через минуту."}, 429)(scope, receive, send)
+        if new_session:
+            ticket, session = secrets.token_urlsafe(32), uuid4().hex
+            self.sessions[ticket] = session
+            if len(self.sessions) > 128:
+                self.sessions.popitem(last=False)
         if not session:
+            if public and method in {"GET", "HEAD"} and not address.startswith("/api/"):
+                return await self.backend(scope, receive, send)
             if address.startswith("/api/"):
-                response = JSONResponse({"detail": "Откройте приложение и введите код доступа."}, 401)
+                message = "Обновите страницу демосмены." if public else "Откройте приложение и введите код доступа."
+                response = JSONResponse({"detail": message}, 401)
             else:
                 response = HTMLResponse(FORM, headers={"Cache-Control": "no-store"})
             return await response(scope, receive, send)
         # Each authorized device gets a server-issued replay ID. Discard incoming replay cookies.
         headers = [(k, v) for k, v in scope["headers"] if k.lower() != b"cookie"]
         headers.append((b"cookie", b"drive_session=" + session.encode()))
-        return await self.backend(dict(scope, headers=headers), receive, send)
+        async def send_session(message):
+            if message["type"] == "http.response.start":
+                response = Response()
+                self.set_access_cookie(response, ticket)
+                message["headers"] = [*message["headers"],
+                                      (b"set-cookie", response.headers["set-cookie"].encode("latin1")),
+                                      (b"cache-control", b"no-store")]
+            await send(message)
+        return await self.backend(dict(scope, headers=headers), receive, send_session if new_session else send)
 
 
 def create_preview():
-    return DemoAccess(GZipMiddleware(create_app(demo_only=True), minimum_size=1024), os.environ["DRIVE_DEMO_CODE"])
+    public = os.getenv("DRIVE_DEMO_PUBLIC") == "1"
+    code = None if public else os.environ.get("DRIVE_DEMO_CODE", "")
+    return DemoAccess(GZipMiddleware(create_app(demo_only=True), minimum_size=1024), code)
