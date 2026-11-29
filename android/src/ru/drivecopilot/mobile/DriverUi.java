@@ -1,5 +1,8 @@
 package ru.drivecopilot.mobile;
 
+import android.animation.ObjectAnimator;
+import android.animation.StateListAnimator;
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
@@ -11,6 +14,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.view.Gravity;
 import android.view.View;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -18,19 +22,31 @@ final class DriverUi {
     static final int MATCH = LinearLayout.LayoutParams.MATCH_PARENT;
     static final int WRAP = LinearLayout.LayoutParams.WRAP_CONTENT;
     private final Context context;
-    final int background, surface, text, muted, border, accent, accentText, soft, danger;
+    private final Typeface regular, medium, strong;
+    final int background, surface, raised, text, muted, border, accent, accentText, accentInk, soft, danger;
 
     DriverUi(Context context, boolean dark) {
         this.context = context;
-        background = dark ? 0xff121615 : 0xfff7f8f6;
-        surface = dark ? 0xff1d2420 : Color.WHITE;
-        text = dark ? 0xfff7faf6 : 0xff191e19;
-        muted = dark ? 0xffb7c3b7 : 0xff515b54;
-        border = dark ? 0xff374139 : 0xffdde3dc;
-        accent = dark ? 0xffb3ed58 : 0xff9be628;
-        accentText = 0xff19240c;
-        soft = dark ? 0xff2b4727 : 0xffe9f6d9;
-        danger = dark ? 0xffffb0b0 : 0xff963735;
+        background = dark ? 0xff373c46 : 0xfff4f5f7;
+        surface = dark ? 0xff2f343d : Color.WHITE;
+        raised = dark ? 0xff454b57 : 0xffedf0f3;
+        text = dark ? 0xffffffff : 0xff1e1e1e;
+        muted = dark ? 0xffc5cad3 : 0xff505864;
+        border = dark ? 0xff545c6a : 0xffd2d8df;
+        accent = 0xff96ea28;
+        accentText = 0xff1e1e1e;
+        accentInk = dark ? 0xff96ea28 : 0xff146414;
+        soft = dark ? 0xff3c4935 : 0xffe7f6d6;
+        danger = dark ? 0xffffc0af : 0xff8f2b17;
+        regular = onest(470);
+        medium = onest(650);
+        strong = onest(780);
+    }
+
+    private Typeface onest(int weight) {
+        Typeface font = new Typeface.Builder(context.getAssets(), "Onest.ttf")
+                .setFontVariationSettings("'wght' " + weight).build();
+        return font != null ? font : Typeface.create(weight >= 650 ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL);
     }
 
     int dp(float value) { return Math.round(value * context.getResources().getDisplayMetrics().density); }
@@ -53,7 +69,8 @@ final class DriverUi {
         view.setTextColor(color);
         view.setTextSize(size);
         view.setIncludeFontPadding(false);
-        view.setTypeface(Typeface.create(bold ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
+        view.setTypeface(bold ? (size >= 22 ? strong : medium) : regular);
+        if (size >= 25) view.setLetterSpacing(-.045f);
         return view;
     }
 
@@ -66,11 +83,17 @@ final class DriverUi {
     }
 
     void tappable(View view, int color, int radius, boolean outline, Runnable action) {
-        int ripple = (Color.alpha(color) == 0 ? text : accentText) & 0x00ffffff;
+        int ripple = (color == accent ? accentText : text) & 0x00ffffff;
         view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x23000000 | ripple),
                 shape(color, radius, outline), shape(Color.WHITE, radius, false)));
         view.setOnClickListener(v -> action.run());
         view.setFocusable(true);
+        if (ValueAnimator.areAnimatorsEnabled()) {
+            StateListAnimator tap = new StateListAnimator();
+            tap.addState(new int[]{android.R.attr.state_pressed}, ObjectAnimator.ofFloat(view, View.SCALE_X, .97f).setDuration(95));
+            tap.addState(new int[0], ObjectAnimator.ofFloat(view, View.SCALE_X, 1f).setDuration(155));
+            view.setStateListAnimator(tap);
+        }
         view.setAccessibilityDelegate(new View.AccessibilityDelegate() {
             @Override public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
                 super.onInitializeAccessibilityNodeInfo(host, info);
@@ -79,12 +102,21 @@ final class DriverUi {
         });
     }
 
+    void enter(View view) {
+        if (!ValueAnimator.areAnimatorsEnabled()) return;
+        view.animate().cancel();
+        view.setAlpha(.6f);
+        view.setTranslationY(dp(7));
+        view.animate().alpha(1).translationY(0).setDuration(220)
+                .setInterpolator(new DecelerateInterpolator()).start();
+    }
+
     TextView button(String value, boolean primary, Runnable action) {
         TextView button = text(value, 16, primary ? accentText : text, true);
         button.setPadding(dp(12), dp(7), dp(12), dp(7));
         button.setMinimumHeight(dp(50));
         button.setGravity(Gravity.CENTER);
-        tappable(button, primary ? accent : surface, 12, !primary, action);
+        tappable(button, primary ? accent : raised, 13, !primary, action);
         return button;
     }
 
@@ -95,7 +127,7 @@ final class DriverUi {
         wrap.setMinimumHeight(dp(48));
         wrap.setContentDescription(description);
         wrap.addView(icon(symbol, text), new LinearLayout.LayoutParams(dp(23), dp(23)));
-        tappable(wrap, surface, 12, false, action);
+        tappable(wrap, raised, 14, true, action);
         return wrap;
     }
 
@@ -142,6 +174,10 @@ final class DriverUi {
             canvas.scale(size / 24, size / 24);
             switch (symbol) {
                 case "list":
+                    canvas.drawRoundRect(4, 5, 20, 19, 2, 2, paint);
+                    draw(canvas, 8, 10, 16, 10);
+                    draw(canvas, 8, 14, 13, 14);
+                    break;
                 case "menu":
                     for (int y = 6; y <= 18; y += 6) canvas.drawLine(4, y, 20, y, paint);
                     break;

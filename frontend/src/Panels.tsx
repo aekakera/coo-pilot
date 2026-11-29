@@ -30,8 +30,8 @@ export function Stat({ label, value, detail }: { label: string; value: ReactNode
 
 type Command = (command: string, orderId?: string) => void
 
-export function Opportunity({ order, isRecommended, playing, progress, onCommand, busy, driver }: {
-  order: Order | null; isRecommended: boolean; playing: boolean; progress: number; onCommand: Command; busy: boolean; driver: boolean;
+export function Opportunity({ order, isRecommended, playing, progress, onCommand, busy }: {
+  order: Order | null; isRecommended: boolean; playing: boolean; progress: number; onCommand: Command; busy: boolean;
 }) {
   const [customBid, setCustomBid] = useState('')
   const [bidOpen, setBidOpen] = useState(false)
@@ -43,9 +43,9 @@ export function Opportunity({ order, isRecommended, playing, progress, onCommand
     {order ? <>
       <div className="offer-top">
         <div className="offer-fare"><span>Цена пассажира</span><strong>{money(order.price)}</strong></div>
-        {!driver && <div className="score" style={{ '--score': `${Math.min(100, Math.max(0, order.score))}%` } as CSSProperties}>
+        <div className="score" style={{ '--score': `${Math.min(100, Math.max(0, order.score))}%` } as CSSProperties}>
           <div><strong>{Math.round(order.score)}</strong><span>/100</span></div><small>Выгодность</small>
-        </div>}
+        </div>
       </div>
       <div className="offer-route">
         <span><i className="route-dot start" /><span><small>Откуда</small>{zoneName(order.from_zone)}</span></span>
@@ -56,10 +56,10 @@ export function Opportunity({ order, isRecommended, playing, progress, onCommand
         <div><Icon name="route" size={16}/><span>Поездка<strong>{km(order.trip_distance_m)}</strong></span></div>
         <div><Icon name="clock" size={16}/><span>В пути<strong>{duration(order.trip_duration_s)}</strong></span></div>
       </div>
-      {!driver && <div className="offer-detail">
+      <div className="offer-detail">
         {order.reasons.length > 0 && <p>{order.reasons.join(' · ')}</p>}
         {order.bid_probability != null && <div><span>Успех похожих ставок {Math.round(order.bid_probability * 100)}%</span></div>}
-      </div>}
+      </div>
       {order.decision ? <p className="order-decision"><Icon name={order.decision === 'bid' ? 'check' : 'next'} size={16}/>{order.decision === 'bid' ? 'Ставка записана' : 'Заказ пропущен'}</p> : <div className="offer-actions">
         <button className="button primary" disabled={busy} onClick={() => onCommand('Бери', order.order_id)}><Icon name="check" size={19} />Принять</button>
         <button className="button secondary" disabled={busy} onClick={() => onCommand('Пропусти', order.order_id)}><Icon name="next" size={18}/>Пропустить</button>

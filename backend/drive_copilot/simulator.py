@@ -374,7 +374,7 @@ class Replay:
         elif action == "help":
             answer = "Скажите «бери», «пропусти», «ставь 400» или «где больше заказов»."
         else:
-            answer = "Команда не распознана."
+            answer = "Не понял команду. Попробуйте «сравни заказы» или «какие команды»."
         seq = self.log("assistant", "info", answer, linked)
         speech = self.queue_speech(answer, order=detail, order_id=linked, driver_end=driver_end)
         self.pending[speech["id"]]["display_seq"] = seq

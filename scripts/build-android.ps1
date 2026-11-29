@@ -25,13 +25,16 @@ $source = Join-Path $repo 'android'
 $classes = Join-Path $work 'classes'
 $gen = Join-Path $work 'generated'
 $dex = Join-Path $work 'dex'
-New-Item -ItemType Directory -Force $classes,$gen,$dex,$output | Out-Null
+$assets = Join-Path $work 'assets'
+New-Item -ItemType Directory -Force $classes,$gen,$dex,$assets,$output | Out-Null
+Copy-Item -LiteralPath (Join-Path $repo 'frontend/src/fonts/Onest.ttf') -Destination $assets
+Copy-Item -LiteralPath (Join-Path $repo 'frontend/src/fonts/OFL.txt') -Destination (Join-Path $assets 'Onest-OFL.txt')
 Copy-Item -Recurse -LiteralPath (Join-Path $source 'res') -Destination (Join-Path $work 'res')
 Set-Content -Encoding utf8 -LiteralPath (Join-Path $work 'res/values/server.xml') -Value ('<resources><string name="default_server">' + [Security.SecurityElement]::Escape($Server) + '</string></resources>')
 Push-Location $work
 try {
     RunTool "$build/aapt2.exe" @('compile','--dir','res','-o','compiled.zip')
-    RunTool "$build/aapt2.exe" @('link','-o','base.apk','--manifest',"$source/AndroidManifest.xml",'-I',$core,'--java',$gen,'compiled.zip')
+    RunTool "$build/aapt2.exe" @('link','-o','base.apk','--manifest',"$source/AndroidManifest.xml",'-I',$core,'--java',$gen,'-A',$assets,'compiled.zip')
     $javaFiles = @(Get-ChildItem "$source/src",$gen -Recurse -Filter *.java | ForEach-Object FullName)
     RunTool javac (@('-encoding','UTF-8','--release','8','-classpath',$core,'-d',$classes) + $javaFiles)
     RunTool jar @('cf','classes.jar','-C',$classes,'.')

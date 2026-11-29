@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 
 const drawing = {
+  brand: <path d="m12 6 6.5 11-6.5-2-6.5 2Z" fill="currentColor" strokeWidth="0"/>,
   bell: <><path d="M5 17h14l-2-3V9a5 5 0 0 0-10 0v5zM10 20c1 1 3 1 4 0"/></>,
   back: <path d="m14 5-7 7 7 7"/>,
   forward: <path d="m9 5 7 7-7 7"/>,

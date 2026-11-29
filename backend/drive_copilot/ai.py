@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import threading
 import wave
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 
@@ -47,7 +48,7 @@ TOOL = {
     },
 }
 WARM_PHRASES = ('Заказ пропущен.', 'Заказ уже недоступен.', 'Фильтры сброшены.', 'Уведомления поставлены на паузу.')
-MODEL_LOCKS = {provider: threading.Lock() for provider in ('zipformer', 'vosk', 'piper')}
+MODEL_LOCKS = {provider: threading.Lock() for provider in ('zipformer', 'vosk', 'vits', 'piper')}
 ZIPFORMER_FILES = ('encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt')
 CLIENTS: dict[bool, httpx.AsyncClient] = {}
 LOCAL_PROMPT = (
@@ -97,6 +98,11 @@ def provider_status() -> dict:
     if os.getenv('GROQ_API_KEY'):
         stt.append('groq')
     tts = []
+    vits = os.getenv('VITS_MODEL_DIR')
+    if vits and all(_installed(name) for name in ('onnxruntime', 'numpy', 'num2words')) and all(
+        (Path(vits) / name).is_file() for name in ('model.onnx', 'vocab.json')
+    ):
+        tts.append('vits')
     model_path = os.getenv('PIPER_MODEL_PATH')
     if model_path and _installed('piper') and Path(model_path).is_file() and Path(f'{model_path}.json').is_file():
         tts.append('piper')
@@ -357,17 +363,57 @@ async def transcribe(audio: bytes, filename: str = 'command.wav', lang: str = 'r
 
 
 @lru_cache(maxsize=1)
-def _piper_model(path: str):
+def _vits_model(directory: str):
+    path = Path(directory)
+    vocabulary = json.loads((path / 'vocab.json').read_text(encoding='utf-8'))
+    return _speech_session(path / 'model.onnx'), vocabulary
+
+
+def _speech_session(path: str | Path):
     from onnxruntime import InferenceSession, SessionOptions
-    from piper import PiperConfig, PiperVoice
 
     options = SessionOptions()
     options.intra_op_num_threads = 1
     options.inter_op_num_threads = 1
     options.add_session_config_entry('session.intra_op.allow_spinning', '0')
+    return InferenceSession(str(path), sess_options=options, providers=['CPUExecutionProvider'])
+
+
+@lru_cache(maxsize=128)
+def _vits_wav(text: str, directory: str) -> bytes:
+    import numpy as np
+    from num2words import num2words
+
+    words = text.casefold().replace('₽', ' рублей').replace('%', ' процентов').replace(' км', ' километров')
+    words = re.sub(r'[0-9]+(?:[.,][0-9]+)?', lambda m: num2words(Decimal(m[0].replace(',', '.')), lang='ru'), words)
+    with MODEL_LOCKS['vits'], io.BytesIO() as output:
+        session, vocabulary = _vits_model(directory)
+        spoken = ' '.join(''.join(char if char in vocabulary else ' ' for char in words).split())
+        if not spoken:
+            raise ValueError('VITS received no Russian text')
+        # The upstream VITS tokenizer intersperses token ID zero.
+        blank = 0
+        tokens = [blank]
+        for char in spoken:
+            tokens.extend((vocabulary[char], blank))
+        input_ids = np.array([tokens], dtype=np.int64)
+        inputs = {'input_ids': input_ids, 'attention_mask': np.ones_like(input_ids), 'sid': np.array([0], dtype=np.int64)}
+        samples = session.run(None, inputs)[0].reshape(-1)
+        peak = float(np.max(np.abs(samples))) if samples.size else 0
+        if not 0 < peak < float('inf'):
+            raise ValueError('VITS returned invalid audio')
+        with wave.open(output, 'wb') as target:
+            target.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
+            target.writeframes(np.round(samples * (28000 / peak)).astype('<i2').tobytes())
+        return output.getvalue()
+
+
+@lru_cache(maxsize=1)
+def _piper_model(path: str):
+    from piper import PiperConfig, PiperVoice
+
     config = PiperConfig.from_dict(json.loads(Path(f'{path}.json').read_text(encoding='utf-8-sig')))
-    session = InferenceSession(path, sess_options=options, providers=['CPUExecutionProvider'])
-    return PiperVoice(session, config)
+    return PiperVoice(_speech_session(path), config)
 
 
 @lru_cache(maxsize=128)
@@ -403,6 +449,8 @@ async def synthesize(text: str, lang: str = 'ru') -> bytes:
         raise VoiceError('Серверное озвучивание для выбранного языка не настроено.', 503)
     for provider in providers:
         try:
+            if provider == 'vits':
+                return await asyncio.to_thread(_vits_wav, text, os.environ['VITS_MODEL_DIR'])
             if provider == 'piper':
                 return await asyncio.to_thread(_render_wav, text, os.environ['PIPER_MODEL_PATH'])
             return await asyncio.to_thread(_espeak_wav, text)
@@ -418,7 +466,7 @@ async def prewarm() -> None:
         jobs.append(asyncio.to_thread(_warm_model, 'zipformer', _zipformer_model, os.environ['ZIPFORMER_MODEL_PATH']))
     if 'vosk' in status['stt']:
         jobs.append(asyncio.to_thread(_warm_model, 'vosk', _vosk_model, os.environ['VOSK_MODEL_PATH']))
-    if 'piper' in status['tts']:
+    if 'vits' in status['tts'] or 'piper' in status['tts']:
         jobs.extend(synthesize(phrase) for phrase in WARM_PHRASES)
     for result in await asyncio.gather(*jobs, return_exceptions=True):
         if isinstance(result, Exception):

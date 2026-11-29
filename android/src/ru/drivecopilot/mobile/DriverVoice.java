@@ -296,28 +296,21 @@ final class DriverVoice {
         AudioTrack track = null;
         try {
             Pcm pcm = clips.get(text);
-            if (pcm == null) {
-                if (localSpeech.ready) {
-                    try { pcm = localSpeech.render(text); }
-                    catch (IOException ignored) {
-                        // Use the server when an installed voice cannot synthesize this reply.
+            if (pcm == null && reply == clip) {
+                try {
+                    pcm = Pcm.decode(api.synthesize(text));
+                } catch (IOException error) {
+                    if (error instanceof DriveApi.HttpError && ((DriveApi.HttpError) error).status == 404) {
+                        ui.post(() -> finish(clip));
+                        return;
                     }
+                    if (reply != clip) return;
+                    if (!localSpeech.ready) throw error;
+                    pcm = localSpeech.render(text);
                 }
-                if (pcm == null && reply == clip) {
-                    try {
-                        pcm = Pcm.decode(api.synthesize(text));
-                    } catch (DriveApi.HttpError error) {
-                        if (error.status == 404) {
-                            ui.post(() -> finish(clip));
-                            return;
-                        }
-                        throw error;
-                    }
-                }
-                if (pcm == null) return;
                 clips.put(text, pcm);
             }
-            if (reply != clip || Thread.currentThread().isInterrupted()) return;
+            if (pcm == null || reply != clip || Thread.currentThread().isInterrupted()) return;
             int channels = pcm.channels == 1 ? AudioFormat.CHANNEL_OUT_MONO : AudioFormat.CHANNEL_OUT_STEREO;
             track = new AudioTrack.Builder().setAudioAttributes(SPEECH)
                     .setAudioFormat(new AudioFormat.Builder().setChannelMask(channels)

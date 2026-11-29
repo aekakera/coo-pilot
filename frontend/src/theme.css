@@ -1,0 +1,84 @@
+@font-face {
+  font-family: Onest;
+  src: url('./fonts/Onest.ttf') format('truetype');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+  font-family: Onest, Arial, sans-serif;
+  color: var(--ink);
+  background: var(--background);
+  font-synthesis: none;
+  --display-font: Onest, Arial, sans-serif;
+  --background: #373c46;
+  --sidebar: #30343d;
+  --surface: #2f343d;
+  --raised: #454b57;
+  --line: #545c6a;
+  --quiet-line: #494f5c;
+  --ink: #ffffff;
+  --muted: #c5cad3;
+  --accent: #96ea28;
+  --accent-hover: #a8ee50;
+  --on-accent: #1e1e1e;
+  --accent-ink: #96ea28;
+  --soft-green: #3c4935;
+  --green-line: #697e55;
+  --warning: #ffc0af;
+  --danger-line: #794b41;
+  --danger-bg: #39241f;
+  --radius: 20px;
+  --ease: cubic-bezier(.2,.75,.25,1);
+  --fast: 160ms;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --background: #f4f5f7;
+  --sidebar: #fbfcfd;
+  --surface: #fff;
+  --raised: #edf0f3;
+  --line: #d2d8df;
+  --quiet-line: #e2e6ec;
+  --ink: #1e1e1e;
+  --muted: #505864;
+  --accent-ink: #146414;
+  --soft-green: #e7f6d6;
+  --green-line: #bdd9a0;
+  --warning: #8f2b17;
+  --danger-line: #e8c4b9;
+  --danger-bg: #fff0eb;
+}
+
+button, .button, summary, .nav-button, .driver-tabbar button > span,
+.driver-switch, .driver-switch::after {
+  transition: background-color var(--fast), color var(--fast), border-color var(--fast),
+    box-shadow var(--fast), transform var(--fast) var(--ease);
+}
+
+button:active:not(:disabled), .button:active { transform: scale(.97) }
+button:disabled { transform: none }
+.workspace-content, .driver-body { animation: screen-in 240ms var(--ease) both }
+.voice-captions, .typed-command, .install-menu[open] > .install-options { animation: reveal-in 180ms var(--ease) both }
+@keyframes screen-in { from { opacity: .55; transform: translateY(7px) } to { opacity: 1; transform: translateY(0) } }
+@keyframes reveal-in { from { opacity: 0 } to { opacity: 1 } }
+@keyframes listening { 0%, 100% { transform: scale(1); opacity: 1 } 50% { transform: scale(.82); opacity: .66 } }
+
+.theme-select { background-color: var(--raised); border: 1px solid var(--line); border-radius: 12px; padding: 0 29px 0 10px; min-height: 39px; font-size: 13px; font-weight: 630 }
+.install-menu { position: relative; z-index: 8 }
+.install-menu summary, .install-options summary { list-style: none; cursor: pointer }
+.install-menu summary::-webkit-details-marker, .install-options summary::-webkit-details-marker { display: none }
+.install-menu > .install-options { position: absolute; right: 0; top: calc(100% + 7px); width: 270px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 4px 11px }
+.install-options > a, .install-options summary { min-height: 49px; display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 570 }
+.install-options svg:last-child { margin-left: auto; color: var(--muted) }
+.install-options details[open] summary svg:last-child { transform: rotate(90deg) }
+.install-options p { color: var(--muted); font-size: 13px; line-height: 1.5; padding: 0 0 11px 30px }
+.install-options p a { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 3px }
+.install-options details { border-bottom: 1px solid var(--quiet-line) }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important }
+  button:active:not(:disabled), .button:active { transform: none }
+}

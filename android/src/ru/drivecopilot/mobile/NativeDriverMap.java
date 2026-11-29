@@ -63,12 +63,12 @@ public final class NativeDriverMap extends FrameLayout {
     public NativeDriverMap(Context context, boolean dark, boolean compact) {
         super(context);
         this.compact = compact;
-        panel = dark ? 0xff1d2b22 : Color.WHITE;
-        ink = dark ? 0xfff1f8f2 : 0xff122018;
-        muted = dark ? 0xffbdcfc4 : 0xff456051;
-        green = dark ? 0xff94e2ac : 0xff12613f;
-        paper = dark ? 0xff16241b : 0xffeaf2eb;
-        chip = dark ? 0xff304c39 : 0xffd8ebdc;
+        panel = dark ? 0xff2f343d : Color.WHITE;
+        ink = dark ? 0xffffffff : 0xff1e1e1e;
+        muted = dark ? 0xffc5cad3 : 0xff505864;
+        green = dark ? 0xff96ea28 : 0xff146414;
+        paper = dark ? 0xff454b57 : 0xffedf0f3;
+        chip = dark ? 0xff3c4935 : 0xffe7f6d6;
         setBackground(background(paper, 16));
         setClipToOutline(true);
         surface = new MapSurface(context, dark);
@@ -422,7 +422,7 @@ public final class NativeDriverMap extends FrameLayout {
             ColorMatrix colors = new ColorMatrix();
             colors.setSaturation(dark ? .4f : .65f);
             if (dark) colors.postConcat(new ColorMatrix(new float[]{
-                    .55f, 0, 0, 0, 0, 0, .63f, 0, 0, 0, 0, 0, .56f, 0, 0, 0, 0, 0, 1, 0}));
+                    -.38f, 0, 0, 0, 123, 0, -.38f, 0, 0, 129, 0, 0, -.38f, 0, 143, 0, 0, 0, 1, 0}));
             tileColors = new ColorMatrixColorFilter(colors);
             gestures = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
                 @Override public boolean onDown(MotionEvent event) { return true; }
