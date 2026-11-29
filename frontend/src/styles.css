@@ -226,6 +226,24 @@ select option { color: var(--ink); background-color: var(--surface) }
 .diagnostic-note { color: var(--muted); line-height: 1.45; font-size: 13px; margin: 0; padding: 15px 17px }
 
 .command-dock { position: sticky; bottom: 0; z-index: 3; margin-top: auto; border-top: 1px solid var(--line); background: var(--surface) }
+.voice-captions {
+  position: fixed;
+  z-index: 8;
+  inset-inline: 0;
+  bottom: calc(90px + env(safe-area-inset-bottom));
+  width: min(560px, calc(100% - 28px));
+  margin-inline: auto;
+  padding: 9px 15px 11px;
+  border-radius: 10px;
+  background: #20251f;
+  text-align: center;
+  color: #fff;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+.voice-captions-mobile { bottom: calc(66px + env(safe-area-inset-bottom)); width: min(462px, calc(100% - 28px)) }
+.voice-captions span { display: block; color: #c8f59e; font-size: 12px; font-weight: 650 }
+.voice-captions strong { display: block; margin-top: 3px; font-size: clamp(16px, 3vw, 21px); line-height: 1.25 }
 .command-dock-inner { width: 100%; max-width: 1584px; min-height: 70px; margin: 0 auto; padding: 8px 34px; display: flex; align-items: center; gap: 12px }
 .mic-button { flex: none; width: 43px; height: 43px; border-radius: 12px; display: grid; place-items: center; border: 1px solid var(--accent); background: var(--accent); color: #202817 }
 .mic-button:hover:not(:disabled) { background: var(--accent-hover) }

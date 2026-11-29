@@ -7,7 +7,7 @@ import { DriverMap } from './DriverMap'
 import { Icon } from './Icon'
 import type { IconName } from './Icon'
 import { AISettings, Assistant, DemandBars, DemandTable, Diagnostics, Empty, History, Opportunity, OrderTable, Preferences, Section, Stat, money, time, zoneName } from './Panels'
-import { VoiceInput, VoiceOutput, browserRecognitionAvailable } from './voice'
+import { VoiceInput, VoiceOutput, browserRecognitionAvailable, microphoneAvailable } from './voice'
 import type { VoiceStatus } from './voice'
 
 const pages = [
@@ -26,6 +26,7 @@ type Page = (typeof pages)[number]['id']
 type PlaybackAction = 'play' | 'pause' | 'restart' | 'speed'
 type SocketState = 'connecting' | 'live' | 'polling'
 type CommandResult = {text: string; speech: Speech | null; source: 'rules' | 'model' | 'unrecognized'}
+type SpeechCaption = { kind: 'recognized' | 'failed' | 'unavailable'; text: string }
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : 'Возникла ошибка. Попробуйте ещё раз.'
 const shiftKey = (shift: Shift) => JSON.stringify([shift.dataset, shift.shift_id])
@@ -138,7 +139,7 @@ function App() {
   const [lastSource, setLastSource] = useState<CommandResult['source']>()
   const [model, setModel] = useState<ModelConnection | null>(null)
   const [voiceState, setVoiceState] = useState<VoiceStatus>('idle')
-  const [lastTranscript, setLastTranscript] = useState('')
+  const [speechCaption, setSpeechCaption] = useState<SpeechCaption | null>(null)
   const [micActive, setMicActive] = useState(false)
   const [sound, setSound] = useState(() => localStorage.getItem('drivee-sound') !== 'off')
   const [speaking, setSpeaking] = useState(false)
@@ -243,7 +244,7 @@ function App() {
       if (socket !== 'live') setState(await api<State>('state'))
     }
     if (!real_ts) return run(execute)
-    setLastTranscript(trimmed)
+    setSpeechCaption({ kind: 'recognized', text: trimmed })
     setLastResponse('')
     setLastSource(undefined)
     setError('')
@@ -257,24 +258,29 @@ function App() {
     if (micRef.current) { stopMic(); return }
     if (!state || busy) return
     setError('')
+    setSpeechCaption(null)
     voiceOutput.current?.warm()
-    setLastTranscript('')
-    setLastResponse('')
     const { stt_provider } = state.profile
     const browserAvailable = browserRecognitionAvailable()
     const backends = state.diagnostics.stt
-    const useBackend = backends.length > 0 && (stt_provider !== 'browser' || !browserAvailable)
+    const useBackend = backends.length > 0 && microphoneAvailable() && (stt_provider !== 'browser' || !browserAvailable)
     const backendProvider = backends.includes(stt_provider) ? stt_provider : 'auto'
     if (!useBackend && !browserAvailable) {
-      setError('Распознавание речи недоступно. Выберите движок в настройках ИИ или введите команду текстом.')
+      setSpeechCaption({ kind: 'unavailable', text: backends.length
+        ? 'Откройте демо в Chrome, Edge или Safari и разрешите микрофон.'
+        : 'Распознавание недоступно. Введите команду с клавиатуры.' })
       return
+    }
+    const microphoneError = (text: string) => {
+      setSpeechCaption({ kind: 'unavailable', text })
+      stopMic()
     }
     const input = new VoiceInput({ provider: useBackend ? 'backend' : 'browser',
       onTranscript: ({ text, endedAt }) => commandHandler.current(text, undefined, endedAt),
       onStatus: setVoiceState,
-      onError: message => { setError(message); stopMic() },
-      onPhraseError: message => { setLastTranscript(''); setLastResponse(message) },
-      onSpeechStart: () => { voiceOutput.current?.stop(); setSpeaking(false) },
+      onError: microphoneError,
+      onPhraseError: text => setSpeechCaption({ kind: 'failed', text }),
+      onSpeechStart: () => { setSpeechCaption(null); voiceOutput.current?.stop(); setSpeaking(false) },
       transcribe: async (wav, signal) => {
         const form = new FormData()
         form.set('file', wav, 'voice.wav')
@@ -286,14 +292,20 @@ function App() {
     voiceInput.current = input
     micRef.current = true
     setMicActive(true)
-    try { await input.start() } catch (problem) { setError(messageOf(problem)); stopMic() }
+    try { await input.start() } catch (problem) { microphoneError(messageOf(problem)) }
   }
+
+  useEffect(() => {
+    if (!speechCaption) return
+    const timeout = window.setTimeout(() => setSpeechCaption(null), 9000)
+    return () => window.clearTimeout(timeout)
+  }, [speechCaption])
 
   function changePlayback(action: PlaybackAction, speed?: number) {
     voiceOutput.current?.warm()
     void run(async () => {
       if (action === 'restart' || action === 'pause') voiceOutput.current?.stop()
-      if (action === 'restart') { setSelectedId(undefined); setLastTranscript(''); setLastResponse('') }
+      if (action === 'restart') { setSelectedId(undefined); setSpeechCaption(null); setLastResponse('') }
       setState(await post<State>('playback', { action, speed }))
     })
   }
@@ -304,7 +316,7 @@ function App() {
       voiceOutput.current?.stop()
       setState(await post<State>('shift', { dataset, shift_id }))
       setSelectedId(undefined)
-      setLastTranscript('')
+      setSpeechCaption(null)
       setLastResponse('')
     })
   }
@@ -323,7 +335,7 @@ function App() {
         voiceOutput.current?.stop()
         setState(await post<State>('shift', { shift_id: first.shift_id, dataset: first.dataset ?? result.dataset }))
         setSelectedId(undefined)
-        setLastTranscript('')
+        setSpeechCaption(null)
         setLastResponse('')
       }
       setNotice(`Импортировано смен: ${result.shifts.length}`)
@@ -359,16 +371,23 @@ function App() {
   const order = state ? (!driverMode ? [...state.orders, ...state.notifications].find(item => item.order_id === selectedId) ?? null : null) ?? state.recommendation : null
   const connectionText = socket === 'live' ? 'Связь активна' : state && !sessionError ? 'Связь по HTTP' : sessionError ? 'Сервер недоступен' : 'Подключение'
   const voicePrompt = speaking ? 'Помощник отвечает' : voiceState === 'capturing' ? 'Слышу вас' : voiceState === 'transcribing' ? 'Распознаю команду…' : voiceState === 'listening' ? 'Микрофон включён' : micActive ? 'Подключаю микрофон…' : 'Голосовой помощник'
+  const captionLabel = speechCaption?.kind === 'recognized' ? 'Распознано' : speechCaption?.kind === 'failed'
+    ? 'Речь не распознана' : speechCaption?.kind === 'unavailable' ? 'Микрофон недоступен' : 'Субтитры'
+  const captionText = speechCaption?.text ?? (voiceState === 'capturing' ? 'Слышу вас…' : voiceState === 'transcribing'
+    ? 'Распознаю речь…' : voiceState === 'listening' ? 'Слушаю…' : 'Подключаю микрофон…')
+  const captions = (micActive || speechCaption) && <div className={`voice-captions${mobileLayout ? ' voice-captions-mobile' : ''}`} role="status" aria-live="polite" aria-atomic="true">
+    <span>{captionLabel}</span><strong>{captionText}</strong>
+  </div>
 
   const feedback = (error || sessionError || notice) && <div role={error || sessionError ? 'alert' : 'status'} className={`feedback ${error || sessionError ? 'error' : ''}`}><Icon name={error || sessionError ? 'alert' : 'check'} size={18}/><span>{error || sessionError || notice}</span>{sessionError && <button className="text-button" onClick={retry}>Переподключить</button>}{!sessionError && <button className="icon-button" aria-label="Закрыть сообщение" onClick={() => { setError(''); setNotice('') }}><Icon name="close" size={16}/></button>}</div>
   const profilePanel = state && <Preferences key={JSON.stringify(state.profile)} profile={state.profile} onSave={saveProfile} busy={busy}/>
   const voicePanel = state && <AISettings key={state.profile.stt_provider} state={state} onSave={saveProfile} busy={busy} connection={model} onCheck={() => void checkModel()}/>
   if (state && mobileLayout) {
-    return <DriverApp state={state} busy={busy} sound={sound} toggleSound={toggleSound}
+    return <><DriverApp state={state} busy={busy} sound={sound} toggleSound={toggleSound}
       togglePlayback={() => changePlayback(state.playing ? 'pause' : 'play')} command={sendCommand}
-      mic={micActive} toggleMic={() => void toggleMic()} voiceLabel={voicePrompt} reply={lastResponse} transcript={lastTranscript}
+      mic={micActive} toggleMic={() => void toggleMic()} voiceLabel={voicePrompt} reply={lastResponse}
       responseSource={lastSource} feedback={feedback} filters={profilePanel} voice={voicePanel}
-      simulation={<div className="mobile-sim"><p>{state.shift.dataset_name} · {time(state.now)}</p><label>Смена<select value={shiftKey(state.shift)} onChange={changeShift} disabled={busy}>{shifts.map(s => <option key={shiftKey(s)} value={shiftKey(s)}>{s.dataset_name || s.dataset} · {s.shift_id}</option>)}</select></label><Playback state={state} busy={busy} onChange={changePlayback}/><ShiftProgress state={state}/></div>}/>
+      simulation={<div className="mobile-sim"><p>{state.shift.dataset_name} · {time(state.now)}</p><label>Смена<select value={shiftKey(state.shift)} onChange={changeShift} disabled={busy}>{shifts.map(s => <option key={shiftKey(s)} value={shiftKey(s)}>{s.dataset_name || s.dataset} · {s.shift_id}</option>)}</select></label><Playback state={state} busy={busy} onChange={changePlayback}/><ShiftProgress state={state}/></div>}/>{captions}</>
   }
   return <div className={`app-shell ${driverMode ? 'driver-mode' : ''}`}>
     {!driverMode && <aside className={`sidebar ${drawer ? 'open' : ''}`}>
@@ -416,10 +435,11 @@ function App() {
       </main>
 
       <footer className="command-dock"><div className="command-dock-inner"><button className={`mic-button ${micActive ? 'active' : ''}`} disabled={!state} onClick={() => void toggleMic()} aria-label={micActive ? 'Выключить микрофон' : 'Включить микрофон'} title={micActive ? 'Выключить микрофон' : 'Включить микрофон'} aria-pressed={micActive}><Icon name="mic" size={23}/></button>
-        <div className="command-status" aria-live="polite"><strong>{voicePrompt}</strong>{lastTranscript && <span className="voice-transcript">Вы сказали: «{lastTranscript}»</span>}<span>{lastResponse || (micActive ? 'Скажите «Прими заказ» или «Где больше заказов?»' : 'Включите микрофон или введите команду')}</span></div>
+        <div className="command-status" aria-live="polite"><strong>{voicePrompt}</strong><span>{lastResponse || (micActive ? 'Скажите «Прими заказ» или «Где больше заказов?»' : 'Включите микрофон или введите команду')}</span></div>
         <form onSubmit={submitCommand} className="command-form"><label className="sr-only" htmlFor="command">Команда</label><input id="command" value={command} onChange={event => setCommand(event.target.value)} placeholder="Например: только от 300 рублей" autoComplete="off" maxLength={240} disabled={!state}/><button className="icon-button" aria-label="Отправить команду" title="Отправить команду" disabled={!state || !command.trim() || busy}><Icon name="send" size={18}/></button></form>
       </div></footer>
     </div>
+    {captions}
   </div>
 }
 

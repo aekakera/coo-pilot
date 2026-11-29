@@ -62,7 +62,7 @@ function BidEditor({ order, busy, send }: { order: Order; busy: boolean; send: (
 interface Props {
   state: State; busy: boolean; sound: boolean; toggleSound: () => void; togglePlayback: () => void;
   command: (text: string, id?: string) => void; mic: boolean; toggleMic: () => void; voiceLabel: string;
-  reply: string; transcript: string; responseSource?: string; feedback: ReactNode; filters: ReactNode; voice: ReactNode; simulation: ReactNode;
+  reply: string; responseSource?: string; feedback: ReactNode; filters: ReactNode; voice: ReactNode; simulation: ReactNode;
 }
 
 export function DriverApp(p: Props) {
@@ -120,7 +120,7 @@ export function DriverApp(p: Props) {
         <h2 className="driver-group">Помощник</h2><button className="driver-setting" role="switch" aria-checked={p.sound} onClick={p.toggleSound}><Icon name="speaker" size={19}/><span>Звуковые подсказки</span><i className="driver-switch"/></button><SettingRow icon="mic" label="Голос и модель" value="Русский" onClick={() => go('voice')}/>
         <h2 className="driver-group">Смена</h2><SettingRow icon="pin" label="Карта спроса" onClick={() => go('map')}/><SettingRow icon="wheel" label="Управление симулятором" onClick={() => go('simulation')}/></>}
       {screen === 'filters' && p.filters}{screen === 'voice' && p.voice}{screen === 'simulation' && p.simulation}
-      {(p.reply || p.transcript) && ['orders','assistant','bid','offer'].includes(screen) && <div className="driver-answer" role="status">{p.transcript && <small>Вы сказали «{p.transcript}»</small>}{p.reply}{p.responseSource === 'model' && <small>Команду распознала модель</small>}</div>}
+      {p.reply && ['orders','assistant','bid','offer'].includes(screen) && <div className="driver-answer" role="status">{p.reply}{p.responseSource === 'model' && <small>Команду распознала модель</small>}</div>}
     </main>
     <nav className="driver-tabbar" aria-label="Основная навигация">{tabs.map(([key,label,icon]) => <button key={key} aria-current={screen === key ? 'page' : undefined} onClick={() => go(key)}><Icon name={icon} size={22}/>{label}</button>)}</nav>
   </div>

@@ -286,7 +286,11 @@ export class VoiceInput {
       }
     }
     recognition.onerror = ({ error }) => {
-      if (signal.aborted || error === 'no-speech' || error === 'aborted') return
+      if (signal.aborted || error === 'aborted') return
+      if (error === 'no-speech') {
+        this.options.onPhraseError?.('Не удалось услышать голос. Повторите фразу.')
+        return
+      }
       const messages: Record<string, string> = {
         'not-allowed': 'Браузер не предоставил доступ к микрофону.',
         'service-not-allowed': 'Сервис распознавания недоступен в этом браузере.',
@@ -329,6 +333,7 @@ export class VoiceInput {
       return
     }
     this.stream = stream
+    if (context.state === 'suspended') void context.resume().catch(() => undefined)
     stream.getAudioTracks().forEach(track => track.addEventListener('ended', () => {
       if (!signal.aborted) this.fail('Микрофон отключён.')
     }, { once: true }))
@@ -347,6 +352,7 @@ export class VoiceInput {
       const phrase = detector.feed(frame, Date.now())
       if (!phrase) return
       if (phrase === 'noise' || pending >= 3) {
+        if (phrase === 'noise' && !pending) this.options.onPhraseError?.('Фраза слишком короткая. Повторите её.')
         this.options.onStatus?.(pending ? 'transcribing' : 'listening')
         return
       }
