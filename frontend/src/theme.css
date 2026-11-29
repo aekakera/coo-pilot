@@ -8,10 +8,14 @@
 :root {
   color-scheme: light;
   font-family: Onest, Arial, sans-serif;
+  font-weight: 450;
   color: var(--ink);
   background: var(--background);
   font-synthesis: none;
   --display-font: Onest, Arial, sans-serif;
+  --weight-title: 510;
+  --weight-value: 510;
+  --weight-emphasis: 570;
   --accent: #96ea28;
   --accent-hover: #a8ee50;
   --on-accent: #1e1e1e;

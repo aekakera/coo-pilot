@@ -409,6 +409,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             compose.setPadding(ui.dp(16), ui.dp(4), ui.dp(16), 0);
             EditText input = new EditText(this);
             input.setSingleLine(true);
+            input.setTypeface(ui.regularFont());
             input.setHint("Спросите о смене");
             input.setText(typedCommand);
             input.setTextColor(ui.text);
@@ -1010,6 +1011,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         EditText input = new EditText(this);
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setTypeface(ui.regularFont());
         input.setHint(label);
         input.setText(value);
         ui.add(layout, ui.text(label, 13, ui.muted, false), 8);
@@ -1373,6 +1375,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         EditText url = new EditText(this);
         url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         url.setSingleLine(true);
+        url.setTypeface(ui.regularFont());
         url.setText(api.baseUrl());
         LinearLayout layout = ui.column();
         ui.pad(layout, 18);
@@ -1456,6 +1459,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         field.setTextColor(ui.text);
         field.setSingleLine(true);
         field.setInputType(inputType);
+        field.setTypeface(ui.regularFont());
         field.setText(value);
         title.setLabelFor(android.view.View.generateViewId());
         field.setId(title.getLabelFor());

@@ -22,7 +22,7 @@ final class DriverUi {
     static final int MATCH = LinearLayout.LayoutParams.MATCH_PARENT;
     static final int WRAP = LinearLayout.LayoutParams.WRAP_CONTENT;
     private final Context context;
-    private final Typeface regular, medium, strong;
+    private final Typeface regular, medium, display;
     final int background, surface, raised, text, muted, border, accent, accentText, accentInk, soft, danger;
 
     DriverUi(Context context, boolean dark) {
@@ -38,16 +38,18 @@ final class DriverUi {
         accentInk = dark ? 0xff96ea28 : 0xff146414;
         soft = dark ? 0xff3c4935 : 0xffe7f6d6;
         danger = dark ? 0xffffc0af : 0xff8f2b17;
-        regular = onest(470);
-        medium = onest(650);
-        strong = onest(780);
+        regular = onest(450);
+        medium = onest(570);
+        display = onest(510);
     }
 
     private Typeface onest(int weight) {
         Typeface font = new Typeface.Builder(context.getAssets(), "Onest.ttf")
                 .setFontVariationSettings("'wght' " + weight).build();
-        return font != null ? font : Typeface.create(weight >= 650 ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL);
+        return font != null ? font : Typeface.create(weight >= 570 ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL);
     }
+
+    Typeface regularFont() { return regular; }
 
     int dp(float value) { return Math.round(value * context.getResources().getDisplayMetrics().density); }
 
@@ -69,8 +71,8 @@ final class DriverUi {
         view.setTextColor(color);
         view.setTextSize(size);
         view.setIncludeFontPadding(false);
-        view.setTypeface(bold ? (size >= 22 ? strong : medium) : regular);
-        if (size >= 25) view.setLetterSpacing(-.045f);
+        view.setTypeface(bold ? (size >= 22 ? display : medium) : regular);
+        if (size >= 25) view.setLetterSpacing(-.028f);
         return view;
     }
 
