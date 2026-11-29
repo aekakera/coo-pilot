@@ -31,10 +31,10 @@ SSH напечатает адрес HTTPS. Добавьте к нему `/app`. 
 2. Выберите ветку `main`, язык **Docker** и тариф **Free**. В поле **Docker Command** в разделе **Advanced** укажите:
 
    ```sh
-   /bin/sh -c 'exec python -m uvicorn backend.drive_copilot.preview:create_preview --factory --host 0.0.0.0 --port "${PORT:-8000}" --limit-concurrency 48'
+   python -m uvicorn backend.drive_copilot.preview:create_preview --factory --host 0.0.0.0 --port 10000 --limit-concurrency 48
    ```
 
-3. В **Environment Variables** задайте новый случайный `DRIVE_DEMO_CODE` длиной от 16 символов. Оставьте **Health Check Path** пустым, чтобы Render проверял доступность порта. После сборки откройте HTTPS-адрес из панели Render с суффиксом `/app` и введите свой код.
+3. В **Environment Variables** задайте новый случайный `DRIVE_DEMO_CODE` длиной от 16 символов. Оставьте **Health Check Path** пустым, чтобы Render проверял доступность порта. Команда использует стандартный порт Render `10000`. Если задаёте свой `PORT`, укажите тот же номер после `--port`. После сборки откройте HTTPS-адрес из панели Render с суффиксом `/app` и введите свой код.
 4. Чтобы включить серверное распознавание и модель, добавьте новый ключ Groq в переменную `GROQ_API_KEY` согласно [инструкции по моделям](../API_KEYS.md). Этот ключ даёт доступ к облачной обработке речи и команд. Для голоса и Qwen3 на своём оборудовании используйте локальный запуск из предыдущего раздела.
 
 Бесплатный экземпляр засыпает после 15 минут без запросов. При остановке или перезапуске демосессии сбрасываются, поскольку файловая система временная. [Сборка Docker на Render](https://render.com/docs/docker) · [Лимиты бесплатного тарифа](https://render.com/docs/free)
