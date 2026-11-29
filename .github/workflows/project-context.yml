@@ -1,0 +1,44 @@
+name: Project context
+on:
+  pull_request:
+    branches: [main, develop]
+permissions:
+  contents: read
+jobs:
+  context:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check context update
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python - <<'PY'
+          import os
+          import subprocess
+          import sys
+
+          base = os.environ["BASE_SHA"]
+          head = os.environ["HEAD_SHA"]
+          changed = subprocess.check_output(
+              ["git", "diff", "--name-only", "-z", base + "..." + head],
+          ).decode("utf-8").split("\0")
+          prefixes = ("backend/", "frontend/", "android/", "config/", "prompts/", "tests/", "scripts/")
+          tracked = {"Dockerfile", "requirements.txt", "requirements-voice.txt", "requirements-dev.txt", ".env.example"}
+          relevant = [p for p in changed if p.startswith(prefixes) or p in tracked]
+          if relevant and "PROJECT_CONTEXT.md" not in changed:
+              print("::error::Update PROJECT_CONTEXT.md with the changes, checks, and limitations.")
+              print("\n".join(relevant))
+              sys.exit(1)
+          if relevant:
+              result = subprocess.run(
+                  ["git", "cat-file", "-e", head + ":PROJECT_CONTEXT.md"],
+                  check=False,
+              )
+              if result.returncode:
+                  sys.exit("PROJECT_CONTEXT.md must exist in the proposed commit.")
+          print("Context change requirement satisfied; reviewers must still verify accuracy.")
+          PY
