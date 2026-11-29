@@ -296,8 +296,10 @@ class Store:
                     "has_bids": bool(manifest["has_bids"])}
 
     def history_sources(self, current):
+        if current == "demo":
+            return ["demo"]
         with self.connect() as db:
-            return [r["id"] for r in db.execute("SELECT id FROM datasets WHERE demo=0 OR id=?", (current,))]
+            return [r["id"] for r in db.execute("SELECT id FROM datasets WHERE demo=0")]
 
     def timeline(self, shift):
         dataset = shift["dataset"]

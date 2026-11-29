@@ -360,7 +360,7 @@ class Replay:
                     answer = f"Подходит только заказ {linked}, {detail['price']} рублей."
                 else:
                     alternative = options[1]
-                    answer = f"Заказ {linked} набрал {detail['score']} баллов, заказ {alternative['order_id']} — {alternative['score']}."
+                    answer = f"Заказ {linked} набрал {detail['score']} баллов. У заказа {alternative['order_id']} {alternative['score']} баллов."
         elif action in {"repeat", "explain"}:
             if order is None:
                 answer = "Нет доступного заказа."

@@ -1,0 +1,163 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 56;
+    objects = {
+        D00000000000000000000001 = {
+            isa = PBXProject;
+            attributes = {
+                BuildIndependentTargetsInParallel = YES;
+                LastSwiftUpdateCheck = 1500;
+                LastUpgradeCheck = 1500;
+                TargetAttributes = {
+                    D00000000000000000000002 = { CreatedOnToolsVersion = 15.0; };
+                };
+            };
+            buildConfigurationList = D0000000000000000000000B;
+            compatibilityVersion = "Xcode 14.0";
+            developmentRegion = ru;
+            hasScannedForEncodings = 0;
+            knownRegions = (ru, Base);
+            mainGroup = D00000000000000000000003;
+            productRefGroup = D00000000000000000000005;
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (D00000000000000000000002);
+        };
+        D00000000000000000000002 = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = D0000000000000000000000C;
+            buildPhases = (D00000000000000000000006, D00000000000000000000007, D00000000000000000000008);
+            buildRules = ();
+            dependencies = ();
+            name = DriveCopilot;
+            productName = DriveCopilot;
+            productReference = D00000000000000000000010;
+            productType = "com.apple.product-type.application";
+        };
+        D00000000000000000000003 = {
+            isa = PBXGroup;
+            children = (D00000000000000000000004, D00000000000000000000005);
+            sourceTree = "<group>";
+        };
+        D00000000000000000000004 = {
+            isa = PBXGroup;
+            children = (
+                D00000000000000000000011, D00000000000000000000012, D00000000000000000000013,
+                D00000000000000000000014, D00000000000000000000015, D00000000000000000000016
+            );
+            path = DriveCopilot;
+            sourceTree = "<group>";
+        };
+        D00000000000000000000005 = {
+            isa = PBXGroup;
+            children = (D00000000000000000000010);
+            name = Products;
+            sourceTree = "<group>";
+        };
+        D00000000000000000000006 = {
+            isa = PBXSourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = (D00000000000000000000021, D00000000000000000000022, D00000000000000000000023, D00000000000000000000024);
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        D00000000000000000000007 = {
+            isa = PBXFrameworksBuildPhase;
+            buildActionMask = 2147483647;
+            files = ();
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        D00000000000000000000008 = {
+            isa = PBXResourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = (D00000000000000000000025);
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        D0000000000000000000000B = {
+            isa = XCConfigurationList;
+            buildConfigurations = (D00000000000000000000031, D00000000000000000000032);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+        D0000000000000000000000C = {
+            isa = XCConfigurationList;
+            buildConfigurations = (D00000000000000000000033, D00000000000000000000034);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+        D00000000000000000000010 = {
+            isa = PBXFileReference;
+            explicitFileType = wrapper.application;
+            path = DriveCopilot.app;
+            sourceTree = BUILT_PRODUCTS_DIR;
+        };
+        D00000000000000000000011 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveCopilotApp.swift; sourceTree = "<group>"; };
+        D00000000000000000000012 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAPI.swift; sourceTree = "<group>"; };
+        D00000000000000000000013 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriverModel.swift; sourceTree = "<group>"; };
+        D00000000000000000000014 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriverAudio.swift; sourceTree = "<group>"; };
+        D00000000000000000000015 = { isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+        D00000000000000000000016 = { isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+        D00000000000000000000021 = { isa = PBXBuildFile; fileRef = D00000000000000000000011; };
+        D00000000000000000000022 = { isa = PBXBuildFile; fileRef = D00000000000000000000012; };
+        D00000000000000000000023 = { isa = PBXBuildFile; fileRef = D00000000000000000000013; };
+        D00000000000000000000024 = { isa = PBXBuildFile; fileRef = D00000000000000000000014; };
+        D00000000000000000000025 = { isa = PBXBuildFile; fileRef = D00000000000000000000016; };
+        D00000000000000000000031 = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+                SDKROOT = iphoneos;
+                SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+                SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+            };
+            name = Debug;
+        };
+        D00000000000000000000032 = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+                SDKROOT = iphoneos;
+                SWIFT_COMPILATION_MODE = wholemodule;
+            };
+            name = Release;
+        };
+        D00000000000000000000033 = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+                CODE_SIGN_STYLE = Automatic;
+                CURRENT_PROJECT_VERSION = 1;
+                GENERATE_INFOPLIST_FILE = NO;
+                INFOPLIST_FILE = DriveCopilot/Info.plist;
+                LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+                MARKETING_VERSION = 2.0;
+                PRODUCT_BUNDLE_IDENTIFIER = ru.drivecopilot.mobile;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+                SWIFT_VERSION = 5.0;
+                TARGETED_DEVICE_FAMILY = "1,2";
+            };
+            name = Debug;
+        };
+        D00000000000000000000034 = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+                CODE_SIGN_STYLE = Automatic;
+                CURRENT_PROJECT_VERSION = 1;
+                GENERATE_INFOPLIST_FILE = NO;
+                INFOPLIST_FILE = DriveCopilot/Info.plist;
+                LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+                MARKETING_VERSION = 2.0;
+                PRODUCT_BUNDLE_IDENTIFIER = ru.drivecopilot.mobile;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+                SWIFT_VERSION = 5.0;
+                TARGETED_DEVICE_FAMILY = "1,2";
+            };
+            name = Release;
+        };
+    };
+    rootObject = D00000000000000000000001;
+}

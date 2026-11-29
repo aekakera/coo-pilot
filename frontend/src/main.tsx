@@ -20,7 +20,6 @@ function NetworkRoot() {
   return <main className="offline-view">
     <img src="/icons/drive-192.png" width="64" height="64" alt=""/>
     <h1>Нет подключения</h1>
-    <p>Когда появится интернет, здесь откроется смена с актуальными заказами.</p>
     <button className="button primary" onClick={() => window.location.reload()}>Проверить связь</button>
   </main>
 }
