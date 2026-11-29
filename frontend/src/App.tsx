@@ -3,6 +3,7 @@ import type { ChangeEvent, FormEvent } from 'react'
 import { api, post } from './api'
 import type { ModelConnection, Profile, Shift, Speech, State } from './api'
 import { DriverApp } from './DriverApp'
+import { InstallOptions, useAppearance } from './Appearance'
 import { DriverMap } from './DriverMap'
 import { Icon } from './Icon'
 import type { IconName } from './Icon'
@@ -31,8 +32,9 @@ type SpeechCaption = { kind: 'recognized' | 'failed' | 'unavailable'; text: stri
 const messageOf = (error: unknown) => error instanceof Error ? error.message : 'Возникла ошибка. Попробуйте ещё раз.'
 const shiftKey = (shift: Shift) => JSON.stringify([shift.dataset, shift.shift_id])
 const appPreview = /^\/app\/?$/.test(location.pathname)
+const dashboardRequested = new URLSearchParams(location.search).get('view') === 'dashboard'
 
-function useMobileLayout() {
+function useNarrowLayout() {
   const [isNarrow, setIsNarrow] = useState(() => matchMedia('(max-width: 740px)').matches)
   useEffect(() => {
     const query = matchMedia('(max-width: 740px)')
@@ -40,7 +42,7 @@ function useMobileLayout() {
     query.addEventListener('change', update)
     return () => query.removeEventListener('change', update)
   }, [])
-  return appPreview || isNarrow
+  return isNarrow
 }
 
 function useSession() {
@@ -96,7 +98,7 @@ function useSession() {
 }
 
 function Brand() {
-  return <div className="brand"><span className="brand-mark"><Icon name="wheel" size={22}/></span><span>drivee <span className="brand-secondary">copilot</span></span></div>
+  return <div className="brand"><span className="brand-mark"><Icon name="brand" size={36}/></span><span>Drive <span className="brand-secondary">Copilot</span></span></div>
 }
 
 function ShiftProgress({ state }: { state: State }) {
@@ -136,11 +138,11 @@ function ExportButton() {
 }
 
 function App() {
+  const appearance = useAppearance()
   const { state, setState, socket, error: sessionError, retry } = useSession()
-  const mobileLayout = useMobileLayout()
+  const isNarrow = useNarrowLayout()
+  const mobileLayout = isNarrow || appPreview || (!dashboardRequested && (state?.diagnostics.demo_only ?? true))
   const [page, setPage] = useState<Page>('shift')
-  const [driverRequested, setDriverMode] = useState(false)
-  const driverMode = driverRequested && !mobileLayout
   const [shifts, setShifts] = useState<Shift[]>([])
   const [selectedId, setSelectedId] = useState<string>()
   const [drawer, setDrawer] = useState(false)
@@ -382,10 +384,10 @@ function App() {
     setSound(!sound)
   }
 
-  const activePage = driverMode ? 'shift' : page
+  const activePage = page
   const activeSection = pages.find(item => item.id === activePage)!
   const activeTitle = activeSection.label
-  const order = state ? (!driverMode ? [...state.orders, ...state.notifications].find(item => item.order_id === selectedId) ?? null : null) ?? state.recommendation : null
+  const order = state ? [...state.orders, ...state.notifications].find(item => item.order_id === selectedId) ?? state.recommendation : null
   const connectionText = socket === 'live' ? 'Связь активна' : state && !sessionError ? 'Связь по HTTP' : sessionError ? 'Сервер недоступен' : 'Подключение'
   const voicePrompt = speaking ? 'Помощник отвечает' : voiceState === 'capturing' ? 'Слышу вас' : voiceState === 'transcribing' ? 'Распознаю команду…' : voiceState === 'listening' ? 'Микрофон включён' : micActive ? 'Подключаю микрофон…' : 'Голосовой помощник'
   const captionLabel = speechCaption?.kind === 'recognized' ? 'Распознано' : speechCaption?.kind === 'failed'
@@ -403,40 +405,46 @@ function App() {
     return <><DriverApp state={state} busy={busy} sound={sound} toggleSound={toggleSound}
       togglePlayback={() => changePlayback(state.playing ? 'pause' : 'play')} command={sendCommand}
       mic={micActive} toggleMic={() => void toggleMic()} voiceLabel={voicePrompt} reply={lastResponse}
-      feedback={feedback} filters={profilePanel} voice={voicePanel}
+      feedback={feedback} filters={profilePanel} voice={voicePanel} appearance={appearance} showDashboard={!isNarrow}
       simulation={<div className="mobile-sim"><p>{state.shift.dataset_name} · {time(state.now)}</p><label>Смена<select value={shiftKey(state.shift)} onChange={changeShift} disabled={busy}>{shifts.map(s => <option key={shiftKey(s)} value={shiftKey(s)}>{s.dataset_name || s.dataset} · {s.shift_id}</option>)}</select></label><Playback state={state} busy={busy} onChange={changePlayback}/><ShiftProgress state={state}/><DemoWalkthrough state={state}/></div>}/>{captions}</>
   }
-  return <div className={`app-shell ${driverMode ? 'driver-mode' : ''}`}>
-    {!driverMode && <aside className={`sidebar ${drawer ? 'open' : ''}`}>
+  if (mobileLayout) return <div className="driver-app">
+    <header className="driver-header"><Brand/></header>
+    <main className="driver-body">{feedback}<Empty icon="wheel" title={sessionError ? 'Нет связи с сервером' : 'Открываем смену…'}/></main>
+  </div>
+  return <div className="app-shell">
+    <aside className={`sidebar ${drawer ? 'open' : ''}`}>
       <Brand />
       <nav aria-label="Разделы приложения">{pages.map(item => <button type="button" key={item.id} className={page === item.id ? 'nav-button current' : 'nav-button'} aria-current={page === item.id ? 'page' : undefined} onClick={() => go(item.id)}><Icon name={item.icon} size={19}/><span>{item.label}</span></button>)}</nav>
       <div className="sidebar-foot"><span className={`status-dot ${socket === 'live' ? 'green' : ''}`}/><span>{connectionText}</span></div>
-    </aside>}
-    {drawer && !driverMode && <button className="drawer-overlay" aria-label="Закрыть меню" onClick={() => setDrawer(false)}/>}
+    </aside>
+    {drawer && <button className="drawer-overlay" aria-label="Закрыть меню" onClick={() => setDrawer(false)}/>}
     <div className="workspace">
       <header className="topbar">
-        <div className="topbar-start">{driverMode ? <Brand /> : <><button className="icon-button menu-button" onClick={() => setDrawer(!drawer)} aria-label="Открыть меню" aria-expanded={drawer}><Icon name="menu"/></button><span className="breadcrumb"><Icon name="wheel" size={17}/><span>{'Рабочее место'}</span><i/> <strong>{activeTitle}</strong></span></>}</div>
-        <div className="topbar-end"><a className="button secondary" href="/app"><Icon name="phone" size={16}/>На телефон</a><div className="mode-switch" aria-label="Режим приложения"><button onClick={() => setDriverMode(false)} aria-pressed={!driverMode}>{'Демо'}</button><button onClick={() => { setDriverMode(true); setDrawer(false) }} aria-pressed={driverMode}>{'Водитель'}</button></div><button className={`icon-button frame sound-button ${sound ? '' : 'off'}`} onClick={toggleSound} aria-label={sound ? 'Выключить звук' : 'Включить звук'} title={sound ? 'Выключить звук' : 'Включить звук'}><Icon name={sound ? 'speaker' : 'mute'} size={19}/></button></div>
+        <div className="topbar-start"><button className="icon-button menu-button" onClick={() => setDrawer(!drawer)} aria-label="Открыть меню" aria-expanded={drawer}><Icon name="menu"/></button><span className="breadcrumb"><Icon name="wheel" size={17}/><span>Рабочее место</span><i/> <strong>{activeTitle}</strong></span></div>
+        <div className="topbar-end"><details className="install-menu"><summary className="button secondary"><Icon name="phone" size={16}/>На телефон</summary><InstallOptions showWebLink/></details>{appearance}<button className={`icon-button frame sound-button ${sound ? '' : 'off'}`} onClick={toggleSound} aria-label={sound ? 'Выключить звук' : 'Включить звук'} title={sound ? 'Выключить звук' : 'Включить звук'}><Icon name={sound ? 'speaker' : 'mute'} size={19}/></button></div>
       </header>
 
-      <main className="workspace-content">
-        <div className="page-heading"><div>{activePage === 'shift' && state && <div className="shift-state"><span className={`status-dot ${state.playing ? 'green' : ''}`}/>{state.playing ? 'Смена идёт' : state.progress >= 1 ? 'Смена завершена' : 'Смена на паузе'}{state.shift.demo && <span className="demo-chip">{'Демо-данные'}</span>}</div>}<h1>{driverMode ? 'Водительский режим' : activeTitle}</h1></div>{!driverMode && state && !state.diagnostics.demo_only && (activePage === 'shift' || activePage === 'simulator') && <ImportButton busy={busy} onImport={importFile}/>} {!driverMode && activePage === 'history' && <ExportButton/>}</div>
+      <main className="workspace-content" key={activePage}>
+        <div className="page-heading"><div>{activePage === 'shift' && state && <div className="shift-state"><span className={`status-dot ${state.playing ? 'green' : ''}`}/>{state.playing ? 'Смена идёт' : state.progress >= 1 ? 'Смена завершена' : 'Смена на паузе'}{state.shift.demo && <span className="demo-chip">Демо-данные</span>}</div>}<h1>{activeTitle}</h1></div>{state && !state.diagnostics.demo_only && (activePage === 'shift' || activePage === 'simulator') && <ImportButton busy={busy} onImport={importFile}/>} {activePage === 'history' && <ExportButton/>}</div>
         {feedback}
-        {!state ? <Section title="Симулятор"><Empty icon="wheel" title={sessionError ? 'Нет связи с сервером' : 'Открываем смену…'} /></Section> : <>
+        {!state ? <div className="panel"><Empty icon="wheel" title={sessionError ? 'Нет связи с сервером' : 'Открываем смену…'} /></div> : <>
+          <div className="shift-overview">
           {(activePage === 'shift' || activePage === 'simulator') && <section className="shift-card" aria-label="Управление сменой">
             <div className="shift-card-inner"><div className="clock-block"><span>{'Время смены'}</span><strong className="numeric">{time(state.now)}</strong></div>
-              {!driverMode && <div className="shift-identity"><label htmlFor="shift-select">{'Смена'}</label><select id="shift-select" value={shiftKey(state.shift)} disabled={busy} onChange={changeShift}>{!shifts.some(shift => shiftKey(shift) === shiftKey(state.shift)) && <option value={shiftKey(state.shift)}>{state.shift.shift_id}</option>}{shifts.map(shift => <option key={shiftKey(shift)} value={shiftKey(shift)}>{shift.demo || shift.dataset === 'demo' ? `${'Демо'} · ` : shift.dataset_name ? `${shift.dataset_name} · ` : ''}{shift.shift_id}</option>)}</select></div>}
+              <div className="shift-identity"><label htmlFor="shift-select">Смена</label><select id="shift-select" value={shiftKey(state.shift)} disabled={busy} onChange={changeShift}>{!shifts.some(shift => shiftKey(shift) === shiftKey(state.shift)) && <option value={shiftKey(state.shift)}>{state.shift.shift_id}</option>}{shifts.map(shift => <option key={shiftKey(shift)} value={shiftKey(shift)}>{shift.demo || shift.dataset === 'demo' ? 'Демо · ' : shift.dataset_name ? `${shift.dataset_name} · ` : ''}{shift.shift_id}</option>)}</select></div>
               <Playback state={state} busy={busy} onChange={changePlayback}/>
             </div><ShiftProgress state={state}/>
           </section>}
 
+          {activePage === 'shift' && <div className="stats-strip shift-stats" aria-label="Показатели смены"><Stat label="Выручка" value={money(state.stats.earnings)}/><Stat label="Поездки" value={state.stats.completed}/><Stat label="В ленте" value={state.orders.length}/><Stat label="Текущая зона" value={zoneName(state.zone)} /></div>}
+          </div>
           {activePage === 'shift' && <>
-            {!driverMode && <div className="stats-strip shift-stats" aria-label="Показатели смены"><Stat label="Выручка" value={money(state.stats.earnings)}/><Stat label="Поездки" value={state.stats.completed}/><Stat label="В ленте" value={state.orders.length}/><Stat label="Текущая зона" value={zoneName(state.zone)} /></div>}
             <div className="overview-grid">
-              <Opportunity key={order?.order_id ?? 'empty'} order={order} isRecommended={!!order && order.order_id === state.recommendation?.order_id} playing={state.playing} progress={state.progress} busy={busy} onCommand={sendCommand} driver={driverMode}/>
-              {!driverMode && <DriverMap state={state} order={order} compact/>}{!driverMode && <Section title="Спрос по зонам" action={<button className="text-button" onClick={() => go('demand')}>Все зоны <Icon name="arrow" size={15}/></button>}><DemandBars demand={state.demand} zone={state.zone}/></Section>}
-              {!driverMode && <Section title="Лента заказов" action={<button className="text-button" onClick={() => go('orders')}>Вся лента <Icon name="arrow" size={15}/></button>}><OrderTable orders={state.orders.slice(0, 5)} current={order?.order_id} onSelect={selectOrder}/></Section>}
-              {!driverMode && <Section title="Последние реплики" action={<button className="text-button" onClick={() => go('history')}>История <Icon name="arrow" size={15}/></button>}><History history={state.history} compact/></Section>}
+              <DriverMap state={state} order={order} compact/>
+              <Opportunity key={order?.order_id ?? 'empty'} order={order} isRecommended={!!order && order.order_id === state.recommendation?.order_id} playing={state.playing} progress={state.progress} busy={busy} onCommand={sendCommand}/>
+              <Section title="Лента заказов" action={<button className="text-button" onClick={() => go('orders')}>Вся лента <Icon name="arrow" size={15}/></button>}><OrderTable orders={state.orders.slice(0, 5)} current={order?.order_id} onSelect={selectOrder}/></Section>
+              <Section title="Спрос по зонам" action={<button className="text-button" onClick={() => go('demand')}>Все зоны <Icon name="arrow" size={15}/></button>}><DemandBars demand={state.demand} zone={state.zone}/></Section>
             </div>
           </>}
 

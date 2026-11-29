@@ -74,6 +74,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     private LinearLayout root, header, body, footer, banner, captionRow;
     private ScrollView scroll;
     private TextView captionLabel, captionValue, micLabel, shiftClock;
+    private View micIcon;
     private LinearLayout mapDemand;
     private View micButton;
     private NativeDriverMap map;
@@ -267,7 +268,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
 
     private void build() {
         boolean systemDark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        String theme = preferences.getString("theme", "system");
+        String theme = preferences.getString("theme", "dark");
         dark = "dark".equals(theme) || ("system".equals(theme) && systemDark);
         ui = new DriverUi(this, dark);
         root = ui.column();
@@ -293,7 +294,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
                     View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         }
         header = ui.row();
-        header.setPadding(ui.dp(10), ui.dp(4), ui.dp(10), ui.dp(4));
+        header.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(4));
         root.addView(header, new LinearLayout.LayoutParams(MATCH, WRAP));
         banner = ui.column();
         root.addView(banner, new LinearLayout.LayoutParams(MATCH, WRAP));
@@ -303,7 +304,14 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         scroll.setVerticalScrollBarEnabled(false);
         body = ui.column();
         ui.pad(body, 16);
-        scroll.addView(body, new ScrollView.LayoutParams(MATCH, WRAP));
+        scroll.addView(body, new ScrollView.LayoutParams(MATCH, WRAP, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        scroll.addOnLayoutChangeListener((view, left, top, right, bottom, previousLeft, previousTop, previousRight, previousBottom) -> {
+            int width = Math.min(right - left, ui.dp(640));
+            if (width > 0 && body.getLayoutParams().width != width) {
+                body.getLayoutParams().width = width;
+                body.requestLayout();
+            }
+        });
         root.addView(scroll, new LinearLayout.LayoutParams(MATCH, 0, 1));
         footer = ui.column();
         footer.setBackgroundColor(ui.surface);
@@ -324,6 +332,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         scroll.setFillViewport(screen == Screen.MAP);
         scroll.scrollTo(0, 0);
         updateContent(true, false);
+        ui.enter(body);
     }
 
     private void openOrder(JSONObject order) {
@@ -339,30 +348,31 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         navigate(Screen.BID);
     }
 
-    private boolean isTab() { return screen == Screen.ORDERS || screen == Screen.MAP || screen == Screen.ASSISTANT || screen == Screen.HISTORY; }
+    private boolean isTab() {
+        return screen == Screen.ORDERS || screen == Screen.ASSISTANT || screen == Screen.HISTORY || screen == Screen.SETTINGS;
+    }
 
     private void refreshHeader() {
         header.removeAllViews();
-        header.addView(ui.iconButton(isTab() ? "menu" : "back", isTab() ? "Настройки" : "Назад",
-                isTab() ? () -> navigate(Screen.SETTINGS) : this::back));
+        if (!isTab()) header.addView(ui.iconButton("back", "Назад", this::back));
         String title;
         switch (screen) {
             case MAP: title = "Карта"; break;
             case ASSISTANT: title = "Помощник"; break;
             case HISTORY: title = "Итоги смены"; break;
             case SETTINGS: title = "Настройки"; break;
-            case ORDER: title = "Заказ"; break;
-            case BID: title = "Своя цена"; break;
+            case ORDER: title = "Детали заказа"; break;
+            case BID: title = "Ставка"; break;
             case ALERTS: title = "Уведомления"; break;
             case FILTERS: title = "Фильтры"; break;
             case VOICE: title = "Голос и язык"; break;
             case SHIFT: title = "Симулятор"; break;
-            default: title = "Заказы";
+            default: title = "Лента заказов";
         }
-        TextView heading = ui.text(title, 25, ui.text, true);
+        TextView heading = ui.text(title, 29, ui.text, true);
         if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
         LinearLayout.LayoutParams fill = new LinearLayout.LayoutParams(0, WRAP, 1);
-        fill.leftMargin = ui.dp(8);
+        fill.leftMargin = ui.dp(isTab() ? 0 : 9);
         header.addView(heading, fill);
         if (screen == Screen.ORDERS)
             header.addView(ui.iconButton("bell", "Уведомления", () -> navigate(Screen.ALERTS)));
@@ -373,10 +383,10 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     private void refreshFooter() {
         footer.removeAllViews();
         captionRow = ui.column();
-        captionRow.setBackground(ui.shape(ui.soft, 12, false));
+        captionRow.setBackground(ui.shape(ui.soft, 16, true));
         ui.pad(captionRow, 12);
         captionRow.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        captionLabel = ui.text("", 12, ui.muted, true);
+        captionLabel = ui.text("", 12, ui.accentInk, true);
         captionValue = ui.text("", 16, ui.text, true);
         ui.add(captionRow, captionLabel, 0);
         ui.add(captionRow, captionValue, 3);
@@ -387,12 +397,13 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         LinearLayout mic = ui.row();
         mic.setGravity(Gravity.CENTER);
         mic.setMinimumHeight(ui.dp(screen == Screen.ASSISTANT ? 62 : 50));
-        mic.addView(ui.icon("mic", ui.text), new LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)));
-        micLabel = ui.text("", 16, ui.text, true);
+        micIcon = ui.icon("mic", screen == Screen.ASSISTANT ? ui.accentText : ui.accentInk);
+        mic.addView(micIcon, new LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)));
+        micLabel = ui.text("", 16, screen == Screen.ASSISTANT ? ui.accentText : ui.accentInk, true);
         LinearLayout.LayoutParams micText = new LinearLayout.LayoutParams(WRAP, WRAP);
         micText.leftMargin = ui.dp(8);
         mic.addView(micLabel, micText);
-        ui.tappable(mic, ui.soft, 13, false, this::toggleMic);
+        ui.tappable(mic, screen == Screen.ASSISTANT ? ui.accent : ui.soft, 16, false, this::toggleMic);
         LinearLayout.LayoutParams micSpace = new LinearLayout.LayoutParams(MATCH, WRAP);
         micSpace.setMargins(ui.dp(16), ui.dp(5), ui.dp(16), ui.dp(5));
         micButton = mic;
@@ -403,9 +414,9 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             LinearLayout tabs = ui.row();
             tabs.setPadding(ui.dp(6), ui.dp(3), ui.dp(6), ui.dp(4));
             addTab(tabs, Screen.ORDERS, "Заказы", "list");
-            addTab(tabs, Screen.MAP, "Карта", "map");
             addTab(tabs, Screen.ASSISTANT, "Помощник", "mic");
             addTab(tabs, Screen.HISTORY, "Итоги", "clock");
+            addTab(tabs, Screen.SETTINGS, "Ещё", "menu");
             footer.addView(tabs, new LinearLayout.LayoutParams(MATCH, WRAP));
         }
         updateVoiceView();
@@ -417,14 +428,15 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         tab.setGravity(Gravity.CENTER);
         tab.setContentDescription(label);
         tab.setSelected(active);
-        ui.tappable(tab, active ? ui.soft : Color.TRANSPARENT, 11, false, () -> {
-            if (destination == Screen.MAP && screen != Screen.MAP) mapOrderId = null;
-            navigate(destination);
-        });
-        tab.addView(ui.icon(icon, active ? ui.text : ui.muted), new LinearLayout.LayoutParams(ui.dp(21), ui.dp(21)));
-        TextView name = ui.text(label, 12, active ? ui.text : ui.muted, active);
+        ui.tappable(tab, Color.TRANSPARENT, 11, false, () -> navigate(destination));
+        LinearLayout mark = ui.row();
+        mark.setGravity(Gravity.CENTER);
+        if (active) mark.setBackground(ui.shape(ui.soft, 11, false));
+        mark.addView(ui.icon(icon, active ? ui.accentInk : ui.muted), new LinearLayout.LayoutParams(ui.dp(21), ui.dp(21)));
+        tab.addView(mark, new LinearLayout.LayoutParams(ui.dp(51), ui.dp(29)));
+        TextView name = ui.text(label, 11, active ? ui.accentInk : ui.muted, active);
         name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        tab.addView(name);
+        tab.addView(name, new LinearLayout.LayoutParams(WRAP, WRAP));
         tabs.addView(tab, new LinearLayout.LayoutParams(0, ui.dp(52), 1));
     }
 
@@ -446,6 +458,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         switch (screen) {
             case ORDERS: return screen + "|" + state.optBoolean("playing") + "|" + (state.optDouble("progress", 0) >= 1)
                     + "|" + array(state, "orders") + "|" + array(state, "notifications").length()
+                    + "|" + object(state, "stats").optDouble("earnings", 0)
                     + "|" + object(state, "recommendation").optString("order_id");
             case ASSISTANT: return screen + "|" + object(state, "recommendation").toString() + "|" + reply;
             case MAP: return screen + "|" + array(state, "demand").toString() + mapOrder() + "|" + state.optString("zone");
@@ -466,8 +479,9 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     private void updateContent(boolean force, boolean preserveScroll) {
         String next = contentSignature();
         if (!force && signature.equals(next)) {
-            if (screen == Screen.SHIFT && shiftClock != null && state != null)
-                shiftClock.setText(shiftTime());
+            if (shiftClock != null && state != null)
+                shiftClock.setText(screen == Screen.ORDERS ? feedClock() : shiftTime());
+            if (screen == Screen.ORDERS && map != null) map.setProjection(state, state.optJSONObject("recommendation"));
             return;
         }
         signature = next;
@@ -504,28 +518,30 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     private void showFeed() {
         boolean playing = state.optBoolean("playing"), finished = state.optDouble("progress", 0) >= 1;
         LinearLayout shift = ui.row();
-        shift.setPadding(ui.dp(14), ui.dp(8), ui.dp(9), ui.dp(8));
-        shift.setMinimumHeight(ui.dp(55));
-        shift.addView(ui.text(finished ? "Смена завершена" : playing ? "На линии" : "На паузе", 18, ui.accentText, true),
-                new LinearLayout.LayoutParams(0, WRAP, 1));
-        View dot = new View(this);
-        dot.setBackground(ui.shape(playing ? Color.WHITE : 0xff587721, 20, false));
-        LinearLayout.LayoutParams spot = new LinearLayout.LayoutParams(ui.dp(19), ui.dp(19));
-        spot.rightMargin = ui.dp(8);
-        shift.addView(dot, spot);
-        if (!finished) ui.tappable(shift, ui.accent, 14, false, () -> playback(playing ? "pause" : "play", 1));
-        else ui.tappable(shift, ui.accent, 14, false, () -> navigate(Screen.SHIFT));
-        shift.setContentDescription(finished ? "Смена завершена. Открыть симулятор" : playing ? "На линии. Поставить на паузу" : "На паузе. Запустить смену");
+        shift.setPadding(ui.dp(13), ui.dp(9), ui.dp(9), ui.dp(9));
+        shift.setBackground(ui.shape(ui.surface, 18, true));
+        LinearLayout totals = ui.column();
+        shiftClock = ui.text(feedClock(), 12, ui.muted, false);
+        ui.add(totals, shiftClock, 0);
+        ui.add(totals, ui.text(money(object(state, "stats"), "earnings"), 25, ui.text, true), 3);
+        ui.tappable(totals, Color.TRANSPARENT, 11, false, () -> navigate(Screen.HISTORY));
+        shift.addView(totals, new LinearLayout.LayoutParams(0, WRAP, 1));
+        TextView toggle = ui.button(finished ? "Завершена" : playing ? "На линии" : "На паузе", playing,
+                () -> { if (finished) navigate(Screen.SHIFT); else playback(playing ? "pause" : "play", 1); });
+        toggle.setTextSize(13);
+        toggle.setContentDescription(finished ? "Смена завершена. Открыть симулятор" : playing ? "На линии. Поставить на паузу" : "На паузе. Запустить смену");
+        shift.addView(toggle);
         ui.add(body, shift, 0);
-        int notifications = array(state, "notifications").length();
-        if (notifications > 0) setting("Уведомления", Integer.toString(notifications), () -> navigate(Screen.ALERTS));
+        setupMap(true, state.optJSONObject("recommendation"));
 
         JSONArray orders = array(state, "orders");
         LinearLayout heading = ui.row();
-        heading.addView(ui.text("В ленте", 19, ui.text, true), new LinearLayout.LayoutParams(0, WRAP, 1));
-        heading.addView(ui.text(Integer.toString(orders.length()), 14, ui.muted, false));
-        ui.add(body, heading, 17);
-        if (orders.length() == 0) placeholder("Заказов пока нет", playing || finished ? "" : "Запустите смену, чтобы увидеть ленту.");
+        heading.addView(ui.text("В ленте  " + orders.length(), 19, ui.text, true), new LinearLayout.LayoutParams(0, WRAP, 1));
+        TextView filters = ui.button("Фильтры", false, () -> navigate(Screen.FILTERS));
+        filters.setTextSize(13);
+        heading.addView(filters);
+        ui.add(body, heading, 10);
+        if (orders.length() == 0) placeholder("Заказов пока нет", playing || finished ? "" : "Запустите смену.");
         for (int i = 0; i < orders.length(); i++) {
             JSONObject order = orders.optJSONObject(i);
             if (order == null) continue;
@@ -533,36 +549,65 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         }
     }
 
+    private String feedClock() {
+        return (object(state, "shift").optBoolean("demo") ? "Демо-смена" : "Смена") + " · " + time(state.optString("now"));
+    }
+
     private void addTicket(JSONObject order, boolean separate, Runnable select) {
-        if (separate) ui.separator(body, 3);
-        LinearLayout ticket = ui.column();
-        ticket.setPadding(0, ui.dp(9), 0, ui.dp(10));
-        ui.tappable(ticket, Color.TRANSPARENT, 12, false, select);
+        LinearLayout ticket = panel(ui.surface);
         LinearLayout price = ui.row();
         TextView total = ui.text(money(order, "price"), 31, ui.text, true);
         price.addView(total, new LinearLayout.LayoutParams(0, WRAP, 1));
         String decision = order.optString("decision", "");
         boolean recommended = order.optString("order_id").equals(object(state, "recommendation").optString("order_id"));
         if ("bid".equals(decision) || "skip".equals(decision) || recommended) {
-            String badge = "bid".equals(decision) ? "Ставка записана" : "skip".equals(decision) ? "Пропущен" : "Рекомендация";
-            TextView label = ui.text(badge, 12, ui.text, true);
+            String badge = "bid".equals(decision) ? "Ставка записана" : "skip".equals(decision) ? "Пропущен" : "Совет помощника";
+            TextView label = ui.text(badge, 11, ui.accentInk, true);
             label.setPadding(ui.dp(8), ui.dp(5), ui.dp(8), ui.dp(5));
             label.setBackground(ui.shape(ui.soft, 7, false));
             price.addView(label);
         }
-        price.addView(ui.icon("next", ui.muted), new LinearLayout.LayoutParams(ui.dp(24), ui.dp(22)));
         ui.add(ticket, price, 0);
         addStops(ticket, order);
-        ui.add(ticket, ui.text(tripText(order), 13, ui.muted, false), 9);
+        addMetrics(ticket, order);
         if (!order.optBoolean("eligible", true)) {
             String reason = array(order, "reasons").optString(0, "");
             if (!reason.isEmpty()) ui.add(ticket, ui.text(reason, 13, ui.muted, false), 5);
         }
-        ui.add(body, ticket, 4);
+        if (screen == Screen.ASSISTANT) ui.tappable(ticket, ui.surface, 18, true, select);
+        else {
+            LinearLayout actions = ui.row();
+            if (!"bid".equals(decision) && !"skip".equals(decision)) {
+                addWeighted(actions, ui.button("Принять", true, () -> command("Бери", order.optString("order_id"), null)), 0);
+                View details = ui.iconButton("next", "Детали заказа " + order.optString("order_id"), select);
+                LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48));
+                space.leftMargin = ui.dp(8);
+                actions.addView(details, space);
+            } else addWeighted(actions, ui.button("Детали заказа", false, select), 0);
+            ui.add(ticket, actions, 10);
+        }
+        ui.add(body, ticket, separate ? 10 : 7);
+    }
+
+    private void addMetrics(LinearLayout host, JSONObject order) {
+        LinearLayout metrics = ui.row();
+        ui.separator(host, 9);
+        addMetric(metrics, order.isNull("pickup_m") ? "—" : kilometers(order.optDouble("pickup_m")), "до подачи");
+        addMetric(metrics, order.isNull("trip_duration_s") ? "—" : Math.max(1, Math.round(order.optDouble("trip_duration_s") / 60)) + " мин", "в пути");
+        addMetric(metrics, order.isNull("trip_distance_m") ? "—" : kilometers(order.optDouble("trip_distance_m")), "маршрут");
+        ui.add(host, metrics, 8);
+    }
+
+    private void addMetric(LinearLayout row, String value, String label) {
+        LinearLayout metric = ui.column();
+        metric.setGravity(Gravity.CENTER);
+        metric.addView(ui.text(value, 14, ui.text, true), new LinearLayout.LayoutParams(WRAP, WRAP));
+        metric.addView(ui.text(label, 11, ui.muted, false), new LinearLayout.LayoutParams(WRAP, WRAP));
+        row.addView(metric, new LinearLayout.LayoutParams(0, WRAP, 1));
     }
 
     private void addStops(LinearLayout host, JSONObject order) {
-        addStop(host, zone(order.optString("from_zone", "")), ui.accent, 6);
+        addStop(host, zone(order.optString("from_zone", "")), ui.accentInk, 7);
         addStop(host, zone(order.optString("to_zone", "")), ui.muted, 4);
     }
 
@@ -586,7 +631,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             navigate(Screen.MAP);
         });
         if (lastLocation != null) map.setLocation(lastLocation.getLatitude(), lastLocation.getLongitude());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH, ui.dp(compact ? 210 : 418));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH, ui.dp(compact ? 170 : 418));
         lp.topMargin = ui.dp(compact ? 10 : 0);
         body.addView(map, lp);
     }
@@ -657,24 +702,27 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     private void showBid() {
         JSONObject order = currentOrder();
         if (order == null) { placeholder("Заказ ушёл из ленты", ""); return; }
-        heading("Предложите цену", 0);
-        ui.add(body, ui.text(money(order, "price"), 44, ui.text, true), 20);
-        ui.add(body, ui.text("Цена пассажира", 14, ui.muted, false), 4);
-        if (!order.isNull("bid")) ui.add(body, ui.text("Рекомендация " + money(order, "bid"), 15, ui.text, true), 10);
+        setting("Цена для пассажира", money(order, "price"), null);
+        if (!order.isNull("bid")) {
+            LinearLayout advice = panel(ui.soft);
+            ui.add(advice, ui.text("Рекомендуемая ставка", 13, ui.accentInk, true), 0);
+            ui.add(advice, ui.text(money(order, "bid"), 24, ui.text, true), 4);
+            ui.add(body, advice, 10);
+        }
         if ("bid".equals(order.optString("decision"))) {
             ui.add(body, ui.text("Ставка записана", 17, ui.text, true), 25);
             return;
         }
         if ("skip".equals(order.optString("decision"))) { placeholder("Заказ пропущен", ""); return; }
         if (bid < 1) bid = (int) Math.max(1, order.optDouble("bid", order.optDouble("price", 1)));
-        int max = (int) Math.min(100_000L, Math.max(1000L, Math.max((long) bid, order.optLong("price", 500)) * 2));
         int min = 1;
+        int max = (int) Math.min(100_000, Math.max(1000L, Math.max((long) bid, order.optLong("price", 500)) * 2));
         SeekBar range = new SeekBar(this);
         range.setMax(max);
         range.setMin(min);
         range.setProgress(bid);
         range.setContentDescription("Выбрать сумму ставки");
-        range.setProgressTintList(ColorStateList.valueOf(ui.accent));
+        range.setProgressTintList(ColorStateList.valueOf(ui.accentInk));
         range.setThumbTintList(ColorStateList.valueOf(ui.text));
         LinearLayout steps = ui.row();
         TextView amount = ui.text(money(bid), 35, ui.text, true);
@@ -684,7 +732,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         lower.setContentDescription("Уменьшить ставку");
         TextView higher = ui.button("+", false, () -> range.setProgress(Math.min(max, bid + 10)));
         higher.setContentDescription("Увеличить ставку");
-        TextView submit = ui.button("Предложить " + money(bid), true, () -> command("Ставь " + bid, orderId, null));
+        TextView submit = ui.button("Сделать ставку " + money(bid), true, () -> command("Ставь " + bid, orderId, null));
         steps.addView(lower, new LinearLayout.LayoutParams(ui.dp(52), WRAP));
         steps.addView(amount, new LinearLayout.LayoutParams(0, WRAP, 1));
         steps.addView(higher, new LinearLayout.LayoutParams(ui.dp(52), WRAP));
@@ -693,16 +741,26 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
                 bid = progress;
                 amount.setText(money(bid));
                 amount.setContentDescription("Сумма ставки " + money(bid));
-                submit.setText("Предложить " + money(bid));
+                submit.setText("Сделать ставку " + money(bid));
             }
             @Override public void onStartTrackingTouch(SeekBar view) {}
             @Override public void onStopTrackingTouch(SeekBar view) {}
         });
-        ui.add(body, steps, 24);
-        ui.add(body, range, 12);
-        ui.add(body, submit, 23);
-        addStops(body, order);
-        ui.add(body, ui.text(tripText(order), 13, ui.muted, false), 9);
+        LinearLayout editor = panel(ui.surface);
+        ui.add(editor, ui.text("Ваша ставка", 18, ui.text, true), 0);
+        ui.add(editor, steps, 13);
+        ui.add(editor, range, 5);
+        LinearLayout bounds = ui.row();
+        bounds.addView(ui.text(money(min), 12, ui.muted, false), new LinearLayout.LayoutParams(0, WRAP, 1));
+        bounds.addView(ui.text(money(max), 12, ui.muted, false));
+        ui.add(editor, bounds, 0);
+        ui.add(body, editor, 12);
+        LinearLayout details = panel(ui.surface);
+        ui.add(details, ui.text("Детали заказа", 18, ui.text, true), 0);
+        addStops(details, order);
+        addMetrics(details, order);
+        ui.add(body, details, 12);
+        ui.add(body, submit, 13);
     }
 
     private void showAlerts() {
@@ -740,9 +798,10 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         heading("Помощник", 20);
         setting("Голос и язык", "Русский", () -> navigate(Screen.VOICE));
         heading("Смена", 20);
+        setting("Карта спроса", "", () -> { mapOrderId = null; navigate(Screen.MAP); });
         setting("Симулятор", "", () -> navigate(Screen.SHIFT));
         heading("Приложение", 20);
-        String theme = preferences.getString("theme", "system");
+        String theme = preferences.getString("theme", "dark");
         setting("Оформление", "system".equals(theme) ? "Как в системе" : dark ? "Тёмное" : "Светлое", this::themeDialog);
         setting("Сервер", "", this::serverDialog);
     }
@@ -813,7 +872,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     }
 
     private void showDemoHelp() {
-        new AlertDialog.Builder(this).setTitle("Как проверить демосмену")
+        dialog().setTitle("Как проверить демосмену")
                 .setMessage("1. Пока смена на паузе, откройте уведомление и карту заказа за 540 ₽.\n\n"
                         + "2. Включите микрофон. Спросите «Где больше заказов?», затем скажите «Бери». Проверьте субтитры и звук.\n\n"
                         + "3. В ленте откройте заказ за 340 ₽ и предложите свою цену. Задайте фильтр «от 400 рублей и до 3 км».\n\n"
@@ -884,6 +943,11 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
                 default: button = screen == Screen.BID ? "Скажите сумму ставки" : "Голосовой помощник";
             }
             micLabel.setText(button);
+            boolean active = voiceState != DriverVoice.State.IDLE;
+            if (micButton.isSelected() != active) {
+                micButton.setSelected(active);
+                ui.enter(micIcon);
+            }
             micButton.setContentDescription(voiceState == DriverVoice.State.SPEAKING ? "Прервать ответ" :
                     voiceState != DriverVoice.State.IDLE ? "Выключить микрофон. " + button : "Включить микрофон");
         }
@@ -951,7 +1015,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             else {
                 onVoiceError("Разрешите доступ к микрофону в настройках Android.");
                 if (!shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO))
-                    new AlertDialog.Builder(this).setTitle("Доступ к микрофону")
+                    dialog().setTitle("Доступ к микрофону")
                             .setMessage("Разрешите микрофон в настройках Drive Copilot.")
                             .setNegativeButton("Позже", null)
                             .setPositiveButton("Настройки", (d, w) -> startActivity(new Intent(
@@ -1010,7 +1074,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         String[] labels = {"1×", "2×", "4×", "8×", "16×"};
         int selected = -1;
         for (int i = 0; i < values.length; i++) if (state.optDouble("speed", 1) == values[i]) selected = i;
-        new AlertDialog.Builder(this).setTitle("Скорость смены").setSingleChoiceItems(labels, selected, (d, i) -> {
+        dialog().setTitle("Скорость смены").setSingleChoiceItems(labels, selected, (d, i) -> {
             d.dismiss();
             playback("speed", values[i]);
         }).setNegativeButton("Закрыть", null).show();
@@ -1025,7 +1089,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             JSONObject item = available.optJSONObject(i);
             names[i] = item == null ? "Смена" : item.optString("dataset_name", "Смена") + " · " + item.optString("shift_id");
         }
-        new AlertDialog.Builder(this).setTitle("Выберите смену").setItems(names, (d, i) -> {
+        dialog().setTitle("Выберите смену").setItems(names, (d, i) -> {
             JSONObject selected = available.optJSONObject(i);
             if (selected == null) return;
             request(client -> client.shift(selected.optString("dataset"), selected.optString("shift_id")), changed -> {
@@ -1038,10 +1102,15 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         }).setNegativeButton("Закрыть", null).show();
     }
 
+    private AlertDialog.Builder dialog() {
+        return new AlertDialog.Builder(this, dark ? android.R.style.Theme_Material_Dialog_Alert
+                : android.R.style.Theme_Material_Light_Dialog_Alert);
+    }
+
     private void themeDialog() {
         String[] themes = {"Как в системе", "Светлое", "Тёмное"}, keys = {"system", "light", "dark"};
-        new AlertDialog.Builder(this).setTitle("Оформление").setSingleChoiceItems(themes,
-                Arrays.asList(keys).indexOf(preferences.getString("theme", "system")), (dialog, which) -> {
+        dialog().setTitle("Оформление").setSingleChoiceItems(themes,
+                Arrays.asList(keys).indexOf(preferences.getString("theme", "dark")), (dialog, which) -> {
             preferences.edit().putString("theme", keys[which]).apply();
             dialog.dismiss();
             build();
@@ -1056,7 +1125,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         LinearLayout layout = ui.column();
         ui.pad(layout, 18);
         ui.add(layout, url, 0);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Адрес сервера").setView(layout)
+        AlertDialog dialog = dialog().setTitle("Адрес сервера").setView(layout)
                 .setNegativeButton("Отмена", null).setPositiveButton("Подключиться", null).create();
         dialog.setOnShowListener(event -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
             try {
@@ -1102,7 +1171,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     private LinearLayout panel(int color) {
         LinearLayout box = ui.column();
         ui.pad(box, 15);
-        box.setBackground(ui.shape(color, 13, false));
+        box.setBackground(ui.shape(color, 18, true));
         return box;
     }
 

@@ -1,6 +1,6 @@
 # Drive Copilot для Android
 
-Drive Copilot 2.1 работает на Android 8.0 и новее. Экраны, микрофон, карта и сохранение файлов используют API Android. Заказы, рекомендации и распознавание речи приложение получает с сервера. [Скачать APK](https://github.com/aekakera/drive-copilot/releases/tag/v0.3.1-android)
+Drive Copilot 3.0 работает на Android 8.0 и новее. Экраны, микрофон, карта и сохранение файлов используют API Android. Заказы, рекомендации и распознавание речи приложение получает с сервера. [Скачать APK](https://github.com/aekakera/drive-copilot/releases/latest/download/DriveCopilot.apk)
 
 ## Установка
 

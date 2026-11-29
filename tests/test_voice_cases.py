@@ -40,6 +40,18 @@ from backend.drive_copilot.commands import parse_command, validate_command
     ('Ставь 450 или 500', None),
     ('Ставь -400', None),
     ('Только от 300 рублей и неполное условие', None),
+    ('Драйви, можешь, пожалуйста, принять этот заказ?', {'action': 'accept'}),
+    ('Так, давай его пропустим.', {'action': 'skip'}),
+    ('Помощник, не бери его.', {'action': 'skip'}),
+    ('Можешь не брать этот заказ?', {'action': 'skip'}),
+    ('Давай поставь ставку в четыреста пятьдесят.', {'action': 'bid', 'value': 450}),
+    ('Ставку предлагаю в пятьсот рублей.', {'action': 'bid', 'value': 500}),
+    ('Поставь минимальную цену 400 рублей.', {'action': 'min_fare', 'value': 400}),
+    ('Эй, бери только заказы от 350.', {'action': 'min_fare', 'value': 350}),
+    ('Можешь сказать, какой заказ лучше взять?', {'action': 'compare_orders'}),
+    ('Скажи, какой из заказов сейчас выгоднее?', {'action': 'compare_orders'}),
+    ('В какой зоне больше всего заказов?', {'action': 'demand'}),
+    ('Скажи мне выручку за смену.', {'action': 'earnings'}),
 ])
 def test_russian_command(text, expected):
     assert parse_command(text) == expected
