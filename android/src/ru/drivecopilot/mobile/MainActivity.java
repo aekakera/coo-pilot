@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
@@ -30,6 +31,7 @@ public final class MainActivity extends Activity {
     private PermissionRequest pendingAudio;
     private GeolocationPermissions.Callback pendingLocation;
     private String locationOrigin;
+    private final AndroidMicrophone microphone = new AndroidMicrophone(this);
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -46,7 +48,7 @@ public final class MainActivity extends Activity {
     }
 
     // Store only a canonical HTTPS origin. A port is allowed for self-hosted deployments.
-    private static String origin(String url) {
+    static String origin(String url) {
         try {
             URI uri = new URI(url.trim());
             if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
@@ -58,6 +60,7 @@ public final class MainActivity extends Activity {
 
     private int dp(int size) { return Math.round(size * getResources().getDisplayMetrics().density); }
     private void closeBrowser() {
+        microphone.disconnect();
         if (pendingAudio != null) { pendingAudio.deny(); pendingAudio = null; }
         cancelLocation();
         if (archiveCallback != null) { archiveCallback.onReceiveValue(null); archiveCallback = null; }
@@ -116,6 +119,12 @@ public final class MainActivity extends Activity {
         prefs.setAllowContentAccess(false);
         prefs.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         browser.setWebViewClient(new WebViewClient() {
+            @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                if (browser == view) microphone.disconnect();
+            }
+            @Override public void onPageFinished(WebView view, String url) {
+                if (browser == view && url.equals(view.getUrl()) && server.equals(origin(url))) microphone.connect(view, server);
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 if (!request.isForMainFrame()) return false;
                 Uri url = request.getUrl();
@@ -226,6 +235,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code, names, results);
+        if (code == AndroidMicrophone.PERMISSION_REQUEST) microphone.onPermissionResult();
         if (code == AUDIO && pendingAudio != null) {
             if (allowed(Manifest.permission.RECORD_AUDIO)) pendingAudio.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
             else pendingAudio.deny();
@@ -246,8 +256,8 @@ public final class MainActivity extends Activity {
                     if (selection == 2) finish();
                 }).show();
     }
-    @Override protected void onPause() { if (browser != null) browser.onPause(); super.onPause(); }
-    @Override protected void onResume() { super.onResume(); if (browser != null) browser.onResume(); }
+    @Override protected void onPause() { microphone.pause(); if (browser != null) browser.onPause(); super.onPause(); }
+    @Override protected void onResume() { super.onResume(); if (browser != null) browser.onResume(); microphone.resume(); }
     @Override protected void onDestroy() { closeBrowser(); super.onDestroy(); }
 }
 

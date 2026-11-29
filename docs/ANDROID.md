@@ -1,6 +1,6 @@
 # Drive Copilot для Android
 
-Скачайте [DriveCopilot.apk из релиза](https://github.com/aekakera/drive-copilot/releases/tag/v0.2.1-android). Это подписанная тестовая сборка для Android 8.0 и новее, пакет `ru.drivecopilot.mobile`. В приложении используется системный Android WebView. Он открывает мобильный интерфейс на том же HTTPS-сервере, что и PWA.
+Скачайте [DriveCopilot.apk из релиза](https://github.com/aekakera/drive-copilot/releases/tag/v0.2.2-android). Это подписанная тестовая сборка для Android 8.0 и новее, пакет `ru.drivecopilot.mobile`. Android WebView открывает мобильный интерфейс на том же HTTPS-сервере, что и PWA. Звук с микрофона записывает Android-приложение.
 
 ## Установка
 

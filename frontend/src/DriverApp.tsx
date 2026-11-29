@@ -5,6 +5,7 @@ import { Icon } from './Icon'
 import type { IconName } from './Icon'
 import { duration, Empty, History, km, money, number, time, zoneName } from './Panels'
 import { DriverMap } from './DriverMap'
+import { nativeMicrophoneAvailable } from './voice'
 import './driver.css'
 
 type Screen = 'orders' | 'assistant' | 'history' | 'settings' | 'offer' | 'bid' | 'notifications' | 'map' | 'filters' | 'voice' | 'simulation'
@@ -95,7 +96,12 @@ export function DriverApp(p: Props) {
   const back = () => window.history.back()
   const homeTab = tabs.some(([key]) => key === screen)
   const showTickets = (orders: Order[]) => orders.length ? orders.map(o => <OrderTicket key={o.order_id} order={o} busy={p.busy} recommended={o.order_id === best?.order_id} onOpen={() => openOrder(o,'offer')} onAccept={() => p.command('Бери',o.order_id)}/>) : <Empty icon="list" title="Заказов пока нет">Предложения появятся по ходу смены.</Empty>
-  useEffect(() => { if (!p.mic) return; const exit = () => { if (document.hidden) p.toggleMic() }; document.addEventListener('visibilitychange',exit); return () => document.removeEventListener('visibilitychange',exit) }, [p.mic,p.toggleMic])
+  useEffect(() => {
+    if (!p.mic || nativeMicrophoneAvailable()) return
+    const exit = () => { if (document.hidden) p.toggleMic() }
+    document.addEventListener('visibilitychange', exit)
+    return () => document.removeEventListener('visibilitychange', exit)
+  }, [p.mic, p.toggleMic])
   return <div className={'driver-app view-' + screen}>
     <header className="driver-header">{!homeTab && <button aria-label="Назад" onClick={back}><Icon name="back"/></button>}<h1>{titles[screen]}</h1>
       {screen === 'orders' && <button aria-label="Смарт-уведомления" onClick={() => go('notifications')}><Icon name="bell"/>{state.notifications.length > 0 && <i/>}</button>}

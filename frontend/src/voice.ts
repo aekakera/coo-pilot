@@ -28,6 +28,7 @@ interface InputOptions {
   onError?: (message: string) => void
   onPhraseError?: (message: string) => void
   onSpeechStart?: () => void
+  ignoreAudio?: () => boolean
   transcribe?: (wav: Blob, signal: AbortSignal) => Promise<string>
 }
 
@@ -57,8 +58,24 @@ export function browserRecognitionAvailable(): boolean {
 }
 
 export function microphoneAvailable(): boolean {
-  return typeof navigator.mediaDevices?.getUserMedia === 'function' && typeof window.AudioContext === 'function'
+  return nativeMicrophoneAvailable()
+    || (typeof navigator.mediaDevices?.getUserMedia === 'function' && typeof window.AudioContext === 'function')
 }
+
+let androidMicrophone: MessagePort | undefined
+let microphoneRequest = 0
+
+export function nativeMicrophoneAvailable(): boolean {
+  return androidMicrophone !== undefined
+}
+
+window.addEventListener('message', event => {
+  if (window.top !== window || !window.isSecureContext || androidMicrophone
+      || (event.source !== null && event.source !== window)
+      || event.data !== 'drive:microphone:v1' || event.ports.length !== 1) return
+  androidMicrophone = event.ports[0]
+  androidMicrophone.start()
+})
 
 function findVoice(): SpeechSynthesisVoice | undefined {
   const voices = window.speechSynthesis?.getVoices().filter(voice => voice.lang.split(/[-_]/)[0].toLowerCase() === 'ru')
@@ -145,11 +162,17 @@ class VoiceActivity {
     const phrase = this.voicedSamples >= this.rate * 0.08
       ? { wav: wavFromFrames(this.speech, this.speechSamples, this.rate), endedAt: new Date(this.lastVoicedAt).toISOString() }
       : null
+    this.reset()
+    return phrase ?? 'noise'
+  }
+
+  reset() {
+    this.prefix = []
+    this.prefixSamples = 0
     this.speech = []
     this.speechSamples = 0
     this.voicedSamples = 0
     this.silence = 0
-    return phrase ?? 'noise'
   }
 }
 
@@ -243,13 +266,14 @@ export class VoiceInput {
     recognition.continuous = true
     recognition.interimResults = false
     let endedAt = ''
+    let playbackSpeech = false
     let pending: { text: string; timer: number } | null = null
     const emit = (at: string) => {
       if (!pending) return
       window.clearTimeout(pending.timer)
       const { text } = pending
       pending = null
-      if (!signal.aborted) void this.options.onTranscript({ text, endedAt: at })
+      if (!signal.aborted && !this.options.ignoreAudio?.()) void this.options.onTranscript({ text, endedAt: at })
     }
     signal.addEventListener('abort', () => {
       if (pending) window.clearTimeout(pending.timer)
@@ -259,16 +283,19 @@ export class VoiceInput {
     }
     recognition.onspeechstart = () => {
       if (signal.aborted) return
+      playbackSpeech = this.options.ignoreAudio?.() ?? false
+      if (playbackSpeech) return
       endedAt = ''
       this.options.onStatus?.('capturing')
       this.options.onSpeechStart?.()
     }
     recognition.onspeechend = () => {
+      if (playbackSpeech) return
       endedAt = new Date().toISOString()
       emit(endedAt)
     }
     recognition.onresult = event => {
-      if (signal.aborted) return
+      if (signal.aborted || playbackSpeech || this.options.ignoreAudio?.()) return
       const parts = []
       for (let index = event.resultIndex; index < event.results.length; index++) {
         const result = event.results[index]
@@ -302,6 +329,7 @@ export class VoiceInput {
     }
     recognition.onend = () => {
       if (signal.aborted) return
+      playbackSpeech = false
       this.restartTimer = window.setTimeout(() => {
         if (signal.aborted) return
         try {
@@ -317,6 +345,10 @@ export class VoiceInput {
   private async startMicrophone(signal: AbortSignal): Promise<void> {
     const transcribe = this.options.transcribe
     if (!transcribe || !microphoneAvailable()) throw new Error('Микрофон доступен по HTTPS или на localhost при настроенном распознавании.')
+    if (androidMicrophone) {
+      this.startAndroidMicrophone(androidMicrophone, signal, this.receiveAudio(16000, signal, transcribe))
+      return
+    }
     // Create and resume during the driver gesture so browsers can unlock audio.
     const context = new AudioContext()
     this.context = context
@@ -341,37 +373,7 @@ export class VoiceInput {
     const silent = context.createGain()
     silent.gain.value = 0
     silent.connect(context.destination)
-    const detector = new VoiceActivity(context.sampleRate, () => {
-      this.options.onStatus?.('capturing')
-      this.options.onSpeechStart?.()
-    })
-    let pending = 0
-    let requests = Promise.resolve()
-    const receive = (frame: Float32Array) => {
-      if (signal.aborted) return
-      const phrase = detector.feed(frame, Date.now())
-      if (!phrase) return
-      if (phrase === 'noise' || pending >= 3) {
-        if (phrase === 'noise' && !pending) this.options.onPhraseError?.('Фраза слишком короткая. Повторите её.')
-        this.options.onStatus?.(pending ? 'transcribing' : 'listening')
-        return
-      }
-      pending++
-      this.options.onStatus?.('transcribing')
-      requests = requests.then(async () => {
-        if (signal.aborted) return
-        const text = (await transcribe(phrase.wav, signal)).trim()
-        if (signal.aborted) return
-        if (text) await this.options.onTranscript({ text, endedAt: phrase.endedAt })
-        else this.options.onPhraseError?.('Фразу не удалось разобрать. Попробуйте ещё раз.')
-      }).catch(error => {
-        if (!signal.aborted) this.options.onPhraseError?.(error instanceof Error ? error.message : 'Речь не распознана.')
-      }).finally(() => {
-        pending--
-        if (!signal.aborted && pending === 0) this.options.onStatus?.('listening')
-      })
-    }
-
+    const receive = this.receiveAudio(context.sampleRate, signal, transcribe)
     let capture: AudioWorkletNode | undefined
     if (context.audioWorklet) {
       const moduleUrl = URL.createObjectURL(new Blob([CAPTURE_PROCESSOR], { type: 'text/javascript' }))
@@ -396,13 +398,94 @@ export class VoiceInput {
     }
     this.options.onStatus?.('listening')
   }
+
+  private startAndroidMicrophone(port: MessagePort, signal: AbortSignal, receive: (frame: Float32Array) => void) {
+    const id = String(++microphoneRequest)
+    const prefix = id + ':'
+    const timeout = window.setTimeout(() => this.fail('Микрофон Android не запустился. Нажмите ещё раз.'), 45000)
+    const handleMessage = ({ data }: MessageEvent) => {
+      if (typeof data !== 'string' || !data.startsWith(prefix)) return
+      const message = data.slice(prefix.length)
+      if (message === 'started') {
+        window.clearTimeout(timeout)
+        this.options.onStatus?.('listening')
+      } else if (message === 'paused') {
+        this.stop()
+      } else if (message.startsWith('error:')) {
+        this.fail(message.slice(6))
+      } else if (message.startsWith('pcm:')) {
+        const bytes = atob(message.slice(4))
+        const frame = new Float32Array(bytes.length / 2)
+        for (let index = 0; index < frame.length; index++) {
+          const sample = bytes.charCodeAt(index * 2) | (bytes.charCodeAt(index * 2 + 1) << 8)
+          frame[index] = (sample << 16 >> 16) / 32768
+        }
+        if (frame.length) receive(frame)
+      }
+    }
+    port.addEventListener('message', handleMessage)
+    signal.addEventListener('abort', () => {
+      window.clearTimeout(timeout)
+      port.removeEventListener('message', handleMessage)
+      port.postMessage('stop:' + id)
+    }, { once: true })
+    port.postMessage('start:' + id)
+  }
+
+  private receiveAudio(rate: number, signal: AbortSignal, transcribe: NonNullable<InputOptions['transcribe']>) {
+    const detector = new VoiceActivity(rate, () => {
+      this.options.onStatus?.('capturing')
+      this.options.onSpeechStart?.()
+    })
+    let pending = 0
+    let requests = Promise.resolve()
+    let ignoring = false
+    return (frame: Float32Array) => {
+      if (signal.aborted) return
+      if (this.options.ignoreAudio?.()) {
+        if (!ignoring) {
+          detector.reset()
+          this.options.onStatus?.(pending ? 'transcribing' : 'listening')
+        }
+        ignoring = true
+        return
+      }
+      ignoring = false
+      const phrase = detector.feed(frame, Date.now())
+      if (!phrase) return
+      if (phrase === 'noise' || pending >= 3) {
+        if (phrase === 'noise' && !pending) this.options.onPhraseError?.('Фраза слишком короткая. Повторите её.')
+        this.options.onStatus?.(pending ? 'transcribing' : 'listening')
+        return
+      }
+      pending++
+      this.options.onStatus?.('transcribing')
+      requests = requests.then(async () => {
+        if (signal.aborted) return
+        const text = (await transcribe(phrase.wav, signal)).trim()
+        if (signal.aborted) return
+        if (text) await this.options.onTranscript({ text, endedAt: phrase.endedAt })
+        else this.options.onPhraseError?.('Фразу не удалось разобрать. Попробуйте ещё раз.')
+      }).catch(error => {
+        if (!signal.aborted) this.options.onPhraseError?.(error instanceof Error ? error.message : 'Речь не распознана.')
+      }).finally(() => {
+        pending--
+        if (!signal.aborted && pending === 0) this.options.onStatus?.('listening')
+      })
+    }
+  }
 }
 
 export class VoiceOutput {
   private active: AbortController | null = null
   private readonly cache = new Map<string, Blob>()
+  private echoUntil = 0
 
   constructor(private readonly options: OutputOptions = {}) {}
+
+  get microphoneBlocked(): boolean {
+    return performance.now() < this.echoUntil
+  }
 
   warm(): void {
     window.speechSynthesis?.getVoices()
@@ -420,12 +503,23 @@ export class VoiceOutput {
     const active = new AbortController()
     this.active = active
     const { signal } = active
+    const playback: SpeechOptions = {
+      ...options,
+      onStart: startedAt => {
+        this.echoUntil = Infinity
+        options.onStart?.(startedAt)
+      },
+      onEnd: () => {
+        this.echoUntil = performance.now() + 200
+        options.onEnd?.()
+      },
+    }
     try {
       const blob = await this.audio(phrase, signal)
       if (signal.aborted) return false
-      if (blob) return await this.play(blob, signal, options)
+      if (blob) return await this.play(blob, signal, playback)
       if ((options.beforeStart && !await options.beforeStart()) || signal.aborted) return false
-      return await this.speakNative(phrase, signal, options)
+      return await this.speakNative(phrase, signal, playback)
     } catch (error) {
       if (!signal.aborted) options.onError?.(error instanceof Error ? error.message : 'Озвучивание недоступно.')
       return false
