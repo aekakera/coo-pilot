@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import './DriverMap.css'
@@ -30,10 +30,13 @@ function pin(layer: L.LayerGroup, location: Point, text: string, color: string) 
 }
 
 export function DriverMap({ state, order, compact = false }: { state: State; order?: Order | null; compact?: boolean }) {
-  return <MapPanel key={state.shift.dataset + ':' + state.shift.shift_id} demand={state.demand} order={order} compact={compact}/>
+  return <MapPanel key={state.shift.dataset + ':' + state.shift.shift_id} demand={state.demand} order={order} compact={compact}
+    autoRoute={!!state.shift.demo}/>
 }
 
-function MapPanel({ demand, order, compact }: { demand: State['demand']; order?: Order | null; compact: boolean }) {
+function MapPanel({ demand, order, compact, autoRoute }: {
+  demand: State['demand']; order?: Order | null; compact: boolean; autoRoute: boolean;
+}) {
   const container = useRef<HTMLDivElement>(null)
   const map = useRef<L.Map | null>(null)
   const request = useRef<AbortController | null>(null)
@@ -43,7 +46,7 @@ function MapPanel({ demand, order, compact }: { demand: State['demand']; order?:
   const [manual, setManual] = useState<{ start: Point | null; end: Point | null } | null>(null)
   const [gps, setGps] = useState<Point | null>(null)
   const [gpsPending, setGpsPending] = useState(false)
-  const [showDemand, setShowDemand] = useState(true)
+  const [showDemand, setShowDemand] = useState(!compact)
   const [road, setRoad] = useState<Road | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -52,6 +55,8 @@ function MapPanel({ demand, order, compact }: { demand: State['demand']; order?:
   const end = manual ? manual.end : point(order?.destination_lat, order?.destination_lon)
   const startKey = start?.join(',') ?? ''
   const endKey = end?.join(',') ?? ''
+  const routePath = start && end ? [start, end].map(([lat, lon]) => `${lon.toFixed(6)},${lat.toFixed(6)}`).join(';') : ''
+  const routeTooShort = !!(start && end && L.latLng(start).distanceTo(end) < 10)
   const geoDemand = demand.flatMap(d => {
     const xy = point(d.zone_lat, d.zone_lon)
     return xy && d.orders != null ? [{ xy, name: d.zone, orders: d.orders }] : []
@@ -153,9 +158,9 @@ function MapPanel({ demand, order, compact }: { demand: State['demand']; order?:
     if (center) setManual({ start, end, [field]: [center.lat, center.lng] })
   }
 
-  async function buildRoute() {
-    if (!start || !end || loading) return
-    if (L.latLng(start).distanceTo(end) < 10) { setError('Разнесите начало и конец маршрута минимум на 10 метров.'); return }
+  const buildRoute = useCallback(async () => {
+    if (!routePath || (request.current && !request.current.signal.aborted)) return
+    if (routeTooShort) { setError('Разнесите начало и конец маршрута минимум на 10 метров.'); return }
     if (Date.now() - lastRouteAt < 1100) { setError('Повторите запрос через секунду.'); return }
     lastRouteAt = Date.now()
     request.current?.abort()
@@ -166,8 +171,7 @@ function MapPanel({ demand, order, compact }: { demand: State['demand']; order?:
     setRoad(null)
     setError('')
     try {
-      const coords = [start,end].map(([lat, lon]) => [lon.toFixed(6), lat.toFixed(6)].join(',')).join(';')
-      const response = await fetch(router + '/route/v1/driving/' + coords + '?overview=full&geometries=geojson', { signal:controller.signal, credentials:'omit' })
+      const response = await fetch(router + '/route/v1/driving/' + routePath + '?overview=full&geometries=geojson', { signal:controller.signal, credentials:'omit' })
       if (!response.ok) throw new Error()
       const data = await response.json()
       const r = data.routes?.[0]
@@ -184,9 +188,19 @@ function MapPanel({ demand, order, compact }: { demand: State['demand']; order?:
       if (!controller.signal.aborted || controller.signal.reason === 'timeout') setError('Не удалось построить маршрут. Проверьте сеть и близость точек к дороге.')
     } finally {
       clearTimeout(timeout)
-      if (controller === request.current) setLoading(false)
+      if (controller === request.current) {
+        request.current = null
+        setLoading(false)
+      }
     }
-  }
+  }, [routePath, routeTooShort])
+
+  const hasManualPoints = !!manual
+  useEffect(() => {
+    if (!expanded || !autoRoute || hasManualPoints || !routePath || routeTooShort) return
+    const timer = window.setTimeout(buildRoute, Math.max(0, 1150 - (Date.now() - lastRouteAt)))
+    return () => window.clearTimeout(timer)
+  }, [expanded, autoRoute, hasManualPoints, routePath, routeTooShort, buildRoute])
 
   return <section aria-label="Рабочая карта" className={'driver-map ' + (expanded ? 'map-expanded' : 'map-compact')}>
     <div className="map-stage">
@@ -194,7 +208,7 @@ function MapPanel({ demand, order, compact }: { demand: State['demand']; order?:
       {!expanded && initialView && <span className="map-overview">Якутск · обзор</span>}
       {expanded && <span aria-hidden="true" className="map-crosshair"/>}
       <button type="button" className="map-location" onClick={locate} aria-label="Моё местоположение" disabled={gpsPending}><Icon name="pin" size={20}/></button>
-      {compact && <button type="button" className="map-expand" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Свернуть карту' : 'Открыть карту'} <Icon name="chevron" size={14}/></button>}
+      {compact && <button type="button" className="map-expand" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Свернуть' : 'Карта'} <Icon name="chevron" size={14}/></button>}
     </div>
     {tileError && <p className="map-message" role="status">Подложка карты недоступна. Проверьте интернет.</p>}
     {error && <p className="map-message" role="alert">{error}</p>}
@@ -202,8 +216,8 @@ function MapPanel({ demand, order, compact }: { demand: State['demand']; order?:
       <div className="map-heading"><strong>{manual ? 'Свой маршрут' : start || end ? 'Маршрут заказа' : 'Свой маршрут'}</strong><span>{road ? 'OSRM' : initialView ? 'Обзор Якутска' : 'Автомобиль'}</span></div>
       {!(start && end) && <p>Совместите перекрестие с точкой на карте и выберите начало или конец.</p>}
       <div className="map-actions"><button onClick={() => pick('start')}>{start ? 'Сменить начало' : 'Начало здесь'}</button><button onClick={() => pick('end')}>{end ? 'Сменить конец' : 'Конец здесь'}</button>{manual && <button onClick={() => setManual(null)}>Сбросить</button>}</div>
-      <button className="map-route" onClick={buildRoute} disabled={!start || !end || loading}>{loading ? 'Строим маршрут…' : 'Построить маршрут'}</button>
-      <p>{road ? (road.km < 1 ? Math.round(road.km * 1000) + ' м' : road.km.toLocaleString('ru-RU', { maximumFractionDigits:1 }) + ' км') + ' · около ' + road.minutes + ' мин без учёта пробок' : 'При построении маршрута координаты двух точек получит сервис OSRM.'} <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noreferrer">Исправить карту</a></p>
+      <button className="map-route" onClick={buildRoute} disabled={!start || !end || loading}>{loading ? 'Строим маршрут…' : road ? 'Обновить маршрут' : 'Построить маршрут'}</button>
+      {road && <p className="map-result" role="status"><strong>{road.km < 1 ? Math.round(road.km * 1000) + ' м' : road.km.toLocaleString('ru-RU', { maximumFractionDigits:1 }) + ' км'}</strong> · около {road.minutes} мин без учёта пробок</p>}
       {geoDemand.length > 0 ? <label><input type="checkbox" checked={showDemand} onChange={e => setShowDemand(e.target.checked)}/> Спрос по зонам · {geoDemand.length}</label> : <div className="map-simulation"><strong>Спрос в симуляции</strong><span>Зоны без координат</span><ul>{demand.slice(0, 3).map(d => <li key={d.zone}>Зона {d.zone}<b>{d.orders ?? '—'}</b></li>)}</ul>{demand.length > 0 && <small>Заказы за последний опубликованный интервал</small>}</div>}
     </div>}
   </section>

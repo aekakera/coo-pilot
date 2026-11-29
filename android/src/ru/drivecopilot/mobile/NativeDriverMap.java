@@ -129,7 +129,7 @@ public final class NativeDriverMap extends FrameLayout {
         message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         addView(message, position(Gravity.BOTTOM | Gravity.START, 8, 0, 8, compact ? 52 : 90));
 
-        openButton = control("Открыть карту", 13);
+        openButton = control("Карта", 13);
         openButton.setOnClickListener(v -> { if (openAction != null) openAction.run(); });
         addView(openButton, position(Gravity.START | Gravity.BOTTOM, 8, 0, 0, 8));
 
@@ -243,6 +243,7 @@ public final class NativeDriverMap extends FrameLayout {
     private void updateControls() {
         modeButton.setText(diagram ? "Схема зон" : "Геокарта");
         boolean switchVisible = !compact || openAction == null;
+        modeButton.setVisibility(switchVisible ? VISIBLE : GONE);
         modeButton.setClickable(switchVisible);
         modeButton.setFocusable(switchVisible);
         modeButton.setContentDescription(switchVisible
@@ -274,6 +275,10 @@ public final class NativeDriverMap extends FrameLayout {
 
     private Point start() { return manual ? manualStart : pickup; }
     private Point end() { return manual ? manualEnd : destination; }
+
+    void showOrderRoute() {
+        if (!compact && !manual && pickup != null && destination != null) requestRoute();
+    }
 
     private void pickPoint(boolean startPoint) {
         if (!manual) {
@@ -654,14 +659,16 @@ public final class NativeDriverMap extends FrameLayout {
         }
 
         private void drawMapData(Canvas canvas) {
-            int max = 1;
-            for (Zone zone : zones) if (zone.center != null) max = Math.max(max, zone.orders);
-            for (Zone zone : zones) {
-                if (zone.center == null || zone.orders < 0) continue;
-                float intensity = zone.orders / (float) max;
-                paint.setColor(Color.argb(42 + Math.round(intensity * 90), Color.red(green), Color.green(green), Color.blue(green)));
-                canvas.drawCircle(screenX(zone.center), screenY(zone.center), dp(9 + 20 * intensity), paint);
-                if (!compact) text(canvas, String.valueOf(zone.orders), screenX(zone.center), screenY(zone.center) + dp(4), 11, ink, true);
+            if (!compact) {
+                int max = 1;
+                for (Zone zone : zones) if (zone.center != null) max = Math.max(max, zone.orders);
+                for (Zone zone : zones) {
+                    if (zone.center == null || zone.orders < 0) continue;
+                    float intensity = zone.orders / (float) max;
+                    paint.setColor(Color.argb(42 + Math.round(intensity * 90), Color.red(green), Color.green(green), Color.blue(green)));
+                    canvas.drawCircle(screenX(zone.center), screenY(zone.center), dp(9 + 20 * intensity), paint);
+                    text(canvas, String.valueOf(zone.orders), screenX(zone.center), screenY(zone.center) + dp(4), 11, ink, true);
+                }
             }
             if (road != null) drawRoad(canvas);
             marker(canvas, start(), green, "Подача");

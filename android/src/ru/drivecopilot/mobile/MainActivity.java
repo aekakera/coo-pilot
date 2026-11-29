@@ -268,7 +268,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
 
     private void build() {
         boolean systemDark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        String theme = preferences.getString("theme", "dark");
+        String theme = preferences.getString("theme", "light");
         dark = "dark".equals(theme) || ("system".equals(theme) && systemDark);
         ui = new DriverUi(this, dark);
         root = ui.column();
@@ -294,7 +294,8 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
                     View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         }
         header = ui.row();
-        header.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(4));
+        header.setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(2));
+        header.setBackgroundColor(ui.surface);
         root.addView(header, new LinearLayout.LayoutParams(MATCH, WRAP));
         banner = ui.column();
         root.addView(banner, new LinearLayout.LayoutParams(MATCH, WRAP));
@@ -303,7 +304,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         scroll.setClipToPadding(false);
         scroll.setVerticalScrollBarEnabled(false);
         body = ui.column();
-        ui.pad(body, 16);
+        body.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(16));
         scroll.addView(body, new ScrollView.LayoutParams(MATCH, WRAP, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         scroll.addOnLayoutChangeListener((view, left, top, right, bottom, previousLeft, previousTop, previousRight, previousBottom) -> {
             int width = Math.min(right - left, ui.dp(640));
@@ -518,12 +519,13 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     private void showFeed() {
         boolean playing = state.optBoolean("playing"), finished = state.optDouble("progress", 0) >= 1;
         LinearLayout shift = ui.row();
-        shift.setPadding(ui.dp(13), ui.dp(9), ui.dp(9), ui.dp(9));
-        shift.setBackground(ui.shape(ui.surface, 18, true));
+        shift.setPadding(ui.dp(12), ui.dp(6), ui.dp(6), ui.dp(6));
+        shift.setBackground(ui.shape(ui.surface, 16, false));
         LinearLayout totals = ui.column();
         shiftClock = ui.text(feedClock(), 12, ui.muted, false);
         ui.add(totals, shiftClock, 0);
-        ui.add(totals, ui.text(money(object(state, "stats"), "earnings"), 25, ui.text, true), 3);
+        JSONObject stats = object(state, "stats");
+        ui.add(totals, ui.text(stats.isNull("earnings") ? "Итоги смены" : money(stats, "earnings"), 19, ui.text, true), 3);
         ui.tappable(totals, Color.TRANSPARENT, 11, false, () -> navigate(Screen.HISTORY));
         shift.addView(totals, new LinearLayout.LayoutParams(0, WRAP, 1));
         TextView toggle = ui.button(finished ? "Завершена" : playing ? "На линии" : "На паузе", playing,
@@ -540,7 +542,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         TextView filters = ui.button("Фильтры", false, () -> navigate(Screen.FILTERS));
         filters.setTextSize(13);
         heading.addView(filters);
-        ui.add(body, heading, 10);
+        ui.add(body, heading, 5);
         if (orders.length() == 0) placeholder("Заказов пока нет", playing || finished ? "" : "Запустите смену.");
         for (int i = 0; i < orders.length(); i++) {
             JSONObject order = orders.optJSONObject(i);
@@ -561,7 +563,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         String decision = order.optString("decision", "");
         boolean recommended = order.optString("order_id").equals(object(state, "recommendation").optString("order_id"));
         if ("bid".equals(decision) || "skip".equals(decision) || recommended) {
-            String badge = "bid".equals(decision) ? "Ставка записана" : "skip".equals(decision) ? "Пропущен" : "Совет помощника";
+            String badge = "bid".equals(decision) ? "Ставка записана" : "skip".equals(decision) ? "Пропущен" : "Рекомендуем";
             TextView label = ui.text(badge, 11, ui.accentInk, true);
             label.setPadding(ui.dp(8), ui.dp(5), ui.dp(8), ui.dp(5));
             label.setBackground(ui.shape(ui.soft, 7, false));
@@ -631,13 +633,14 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             navigate(Screen.MAP);
         });
         if (lastLocation != null) map.setLocation(lastLocation.getLatitude(), lastLocation.getLongitude());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH, ui.dp(compact ? 170 : 418));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH, ui.dp(compact ? 146 : 418));
         lp.topMargin = ui.dp(compact ? 10 : 0);
         body.addView(map, lp);
     }
 
     private void showMap() {
         setupMap(false, mapOrder());
+        if (object(state, "shift").optBoolean("demo")) map.showOrderRoute();
         mapDemand = ui.column();
         ui.add(body, mapDemand, 15);
         updateDemand();
@@ -801,7 +804,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         setting("Карта спроса", "", () -> { mapOrderId = null; navigate(Screen.MAP); });
         setting("Симулятор", "", () -> navigate(Screen.SHIFT));
         heading("Приложение", 20);
-        String theme = preferences.getString("theme", "dark");
+        String theme = preferences.getString("theme", "light");
         setting("Оформление", "system".equals(theme) ? "Как в системе" : dark ? "Тёмное" : "Светлое", this::themeDialog);
         setting("Сервер", "", this::serverDialog);
     }
@@ -929,8 +932,8 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
 
     private void updateVoiceView() {
         if (captionRow == null || micButton == null) return;
-        boolean showMic = screen == Screen.ORDERS || screen == Screen.MAP || screen == Screen.ORDER ||
-                screen == Screen.BID || screen == Screen.ASSISTANT || screen == Screen.VOICE || voiceState != DriverVoice.State.IDLE;
+        boolean showMic = screen == Screen.BID || screen == Screen.ASSISTANT || screen == Screen.VOICE ||
+                voiceState != DriverVoice.State.IDLE;
         micButton.setVisibility(showMic ? View.VISIBLE : View.GONE);
         if (showMic) {
             String button;
@@ -961,7 +964,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
                 default: text = "";
             }
         }
-        captionRow.setVisibility(!showMic || text.isEmpty() ? View.GONE : View.VISIBLE);
+        captionRow.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
         captionLabel.setText(label);
         captionValue.setText(text);
     }
@@ -1110,7 +1113,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     private void themeDialog() {
         String[] themes = {"Как в системе", "Светлое", "Тёмное"}, keys = {"system", "light", "dark"};
         dialog().setTitle("Оформление").setSingleChoiceItems(themes,
-                Arrays.asList(keys).indexOf(preferences.getString("theme", "dark")), (dialog, which) -> {
+                Arrays.asList(keys).indexOf(preferences.getString("theme", "light")), (dialog, which) -> {
             preferences.edit().putString("theme", keys[which]).apply();
             dialog.dismiss();
             build();
@@ -1171,7 +1174,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     private LinearLayout panel(int color) {
         LinearLayout box = ui.column();
         ui.pad(box, 15);
-        box.setBackground(ui.shape(color, 18, true));
+        box.setBackground(ui.shape(color, 18, dark));
         return box;
     }
 
