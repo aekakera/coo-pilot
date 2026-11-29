@@ -6,6 +6,7 @@ import os
 import re
 from collections import OrderedDict
 from contextlib import asynccontextmanager, suppress
+from datetime import date
 from pathlib import Path
 from threading import RLock
 from typing import Literal
@@ -18,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import ai
+from . import ai, analytics
 from .commands import normalize_command, parse_command
 from .data import ROOT, DatasetError, Store
 from .rules import Rules
@@ -50,6 +51,7 @@ class Preferences(BaseModel):
     max_pickup_km: float | None = Field(default=None, ge=0.1, le=100)
     excluded_zones: list[str] | None = Field(default=None, max_length=100)
     cost_per_km: float | None = Field(default=None, ge=0, le=200)
+    earnings_goal: int | None = Field(default=None, ge=0, le=1000000)
     stt_provider: Literal["auto", "browser", "groq", "vosk", "zipformer", "server"] | None = None
 
 
@@ -57,6 +59,12 @@ class Command(BaseModel):
     text: str = Field(min_length=1, max_length=240)
     order_id: str | None = Field(default=None, max_length=80)
     real_ts: str | None = Field(default=None, max_length=50)
+
+
+class Expenses(Selection):
+    day: date
+    fuel: int | None = Field(default=None, ge=0, le=100000)
+    other: int | None = Field(default=None, ge=0, le=100000)
 
 
 class SpeechStart(BaseModel):
@@ -132,6 +140,24 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
     def shifts():
         return {"shifts": app.state.store.list_shifts("demo" if demo_only else None)}
 
+    @app.get("/api/analytics")
+    def analytics_report(request: Request, response: Response, period: Literal["day", "week", "month"] = "day"):
+        with lock:
+            replay = replay_for(request, response)
+            replay.tick()
+            return analytics.report(replay, period)
+
+    @app.post("/api/analytics/expenses")
+    def update_expenses(entry: Expenses, request: Request, response: Response,
+                        period: Literal["day", "week", "month"] = "day"):
+        with lock:
+            replay = replay_for(request, response)
+            replay.tick()
+            if (entry.dataset, entry.shift_id, entry.day) != (replay.shift["dataset"], replay.shift["shift_id"], replay.now.date()):
+                raise HTTPException(409, "Смена или дата изменились. Откройте расходы заново.")
+            analytics.save_expense(replay, entry.fuel, entry.other)
+            return analytics.report(replay, period)
+
     @app.post("/api/shift")
     def select_shift(selection: Selection, request: Request, response: Response):
         if demo_only and selection.dataset != "demo":
@@ -194,20 +220,22 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
             intent = parse_command(text)
             if intent:
                 return replay.command(intent, text, cmd.order_id, driver_end) | {"source": "rules"}
-            if driver_end and (len(text.split()) == 1 or re.search(r"\b(?:не сказал[аи]?|не (?:по)?ставь?)\b", normalize_command(text))):
+            if driver_end and (re.search(r"\b(?:не сказал[аи]?|не (?:по)?ставь?)\b", normalize_command(text))
+                               or len(text.split()) == 1 and not ai.general_questions_available()):
                 return replay.command(None, text, cmd.order_id, driver_end) | {"source": "unrecognized"}
             run_id = replay.run_id
             context = replay.command_context()
             focus = replay.command_order()
             original_id = focus["order_id"] if focus else None
         intent = await ai.resolve_command(text, context)
+        general_answer = await ai.answer_question(text) if intent is None else None
         with lock:
             current = sessions.get(replay.session_id)
             if current is None or current.run_id != run_id:
                 raise HTTPException(409, "Смена изменилась во время обработки команды.")
             order_id = cmd.order_id or (intent or {}).get("order_id") or original_id
-            return replay.command(intent, text, order_id, driver_end, focus_locked=True) | {
-                "source": "model" if intent else "unrecognized",
+            return replay.command(intent, text, order_id, driver_end, focus_locked=True, general_answer=general_answer) | {
+                "source": "model" if intent or general_answer else "unrecognized",
             }
 
     @app.post("/api/speech/{speech_id}/check")

@@ -199,6 +199,14 @@ final class DriverUi {
                     canvas.drawCircle(12, 12, 9, paint);
                     draw(canvas, 12, 7, 12, 12, 16, 14);
                     break;
+                case "chart":
+                    draw(canvas, 4, 4, 4, 20, 20, 20);
+                    draw(canvas, 8, 16, 8, 13); draw(canvas, 12, 16, 12, 10); draw(canvas, 17, 16, 17, 6);
+                    break;
+                case "send":
+                    draw(canvas, 3, 4, 21, 12, 3, 20, 7, 12, 3, 4);
+                    draw(canvas, 7, 12, 20, 12);
+                    break;
                 case "back":
                     draw(canvas, 14, 5, 7, 12, 14, 19);
                     break;

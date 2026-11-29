@@ -10,6 +10,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+from . import analytics
 from .data import parse_time, stamp
 from .rules import Profile
 
@@ -81,6 +82,7 @@ class Replay:
         self.dismissed = set()
         self.decisions = {}
         self.completed = {}
+        self.completed_rides = {}
         self.announced = set()
         self.last_proactive = -float("inf")
         self.last_spoken_order = None
@@ -124,6 +126,8 @@ class Replay:
                 self.notices[item["order_id"]] = (item, event_time + timedelta(seconds=self.rules.config["notification_ttl_s"]))
             elif self.decisions.get(item["order_id"]) == item["bid_price"]:
                 self.completed[item["order_id"]] = item["bid_price"]
+                trip = self.store.orders(self.shift["dataset"], [item["order_id"]], event_time).get(item["order_id"], {})
+                self.completed_rides[item["order_id"]] = {**item, "trip_distance_m": trip.get("trip_distance_m")}
             self.order_dirty = True
         expired = [key for key, (_, expiry) in self.notices.items() if expiry <= self.now]
         for key in expired:
@@ -302,23 +306,25 @@ class Replay:
             "recommendation": self.recommendation(),
             "notifications": [o for o in self.ranked() if o["order_id"] in self.notices],
             "demand": self.demand, "profile": self.profile.export(), "history": self.history[-100:],
-            "stats": self.stats(), "diagnostics": diagnostics,
+            "stats": self.stats(), "cockpit": analytics.shift_summary(self), "diagnostics": diagnostics,
             "speech": [self.public_speech(item) for item in self.pending.values()],
             "muted_until": real_stamp(self.muted_until) if self.is_muted() else None,
         }
 
     def command_context(self):
         self.tick()
-        active_keys = ("order_id", "price", "score", "reasons", "bid", "from_zone", "to_zone", "pickup_m", "trip_distance_m")
+        active_keys = ("order_id", "price", "score", "reasons", "bid", "from_zone", "to_zone", "pickup_m",
+                       "trip_distance_m", "estimate", "net_hour", "net_km")
         return {
             "zone": self.zone, "shift_time": stamp(self.now), "shift_playing": self.playing, "stats": self.stats(),
-            "profile": self.profile.export(),
+            "profile": self.profile.export(), "cockpit": analytics.shift_summary(self),
+            "archive_context": not self.shift["demo"],
             "active_orders": [{key: order[key] for key in active_keys} for order in self.ranked()[:5]],
             "recommendation_order_id": (self.recommendation() or {}).get("order_id"),
             "recent_dialogue": [{"speaker": row["speaker"], "text": row["text"][:180]} for row in self.history[-4:]],
         }
 
-    def command(self, intent, text, target, driver_end, *, focus_locked=False):
+    def command(self, intent, text, target, driver_end, *, focus_locked=False, general_answer=None):
         self.tick()
         action = intent.get("action", "") if intent else ""
         value = intent.get("value") if intent else None
@@ -345,6 +351,34 @@ class Replay:
         elif action == "earnings":
             earned = self.stats()["earnings"]
             answer = f"Подтверждённый заработок {earned} рублей." if earned is not None else "Подтверждённых поездок пока нет."
+        elif action == "goal":
+            summary = analytics.shift_summary(self)
+            if not summary["available"]:
+                answer = "В этом наборе нет данных для проверки заработка."
+            elif not summary["goal"]:
+                answer = "Задайте цель в настройках водителя."
+            elif summary["remaining"]:
+                answer = f'До цели по выручке осталось {summary["remaining"]} рублей.'
+            else:
+                answer = f'Цель достигнута. Выручка {summary["earnings"]} рублей.'
+        elif action == "strategy":
+            suggestion = analytics.opportunity_zone(self.demand)
+            if suggestion is None:
+                answer = "Пока мало данных о спросе. Сравните заказы, которые уже есть в ленте."
+            elif suggestion["historical"]:
+                answer = f'По истории выделяется зона {suggestion["zone"]}. Проверьте текущие заказы перед выездом.'
+            else:
+                answer = f'Посмотрите заказы в зоне {suggestion["zone"]}. В последнем срезе там было {suggestion["orders"]} заказов.'
+        elif action == "shift_review":
+            summary = analytics.report(self, "week")
+            if not summary["rides"]:
+                answer = "За семь дней пока нет подтверждённых поездок для анализа."
+            elif summary["estimated_days"]:
+                answer = f'За семь дней {summary["earnings"]} рублей выручки. Уточните топливо и другие расходы, чтобы проверить прибыль.'
+            elif summary["profit"] is not None:
+                answer = f'За семь дней прибыль {summary["profit"]} рублей. При выборе заказа учитывайте время и дорогу до подачи.'
+            else:
+                answer = f'За семь дней {summary["earnings"]} рублей выручки. Для прибыли не хватает данных о расходах.'
         elif action == "demand":
             rows = self.demand
             best = next((r for r in rows if r["orders"] or r["average_orders"]), None)
@@ -366,13 +400,21 @@ class Replay:
                 answer = "Нет доступного заказа."
             else:
                 detail = order
-                answer = (f'Заказ {order["order_id"]}, цена {order["price"]} рублей.' if action == "repeat"
-                          else f'{order["net_hour"]} рублей в час после расходов.')
+                estimate = order["estimate"]
+                if action == "repeat":
+                    answer = f'Заказ {order["order_id"]}, цена {order["price"]} рублей.'
+                elif estimate is None:
+                    answer = "Расстояние до подачи неизвестно. Полную выгоду пока нельзя оценить."
+                else:
+                    answer = (f'Около {estimate["profit"]} рублей после расчётных расходов. '
+                              f'Примерно {max(1, round(estimate["duration_s"] / 60))} минут с подачей.')
         elif action == "mute":
             self.muted_until = datetime.now(UTC) + timedelta(minutes=value or 5)
             answer = "Уведомления поставлены на паузу."
         elif action == "help":
             answer = "Скажите «бери», «пропусти», «ставь 400» или «где больше заказов»."
+        elif general_answer:
+            answer = general_answer
         else:
             answer = "Не понял команду. Попробуйте «сравни заказы» или «какие команды»."
         seq = self.log("assistant", "info", answer, linked)

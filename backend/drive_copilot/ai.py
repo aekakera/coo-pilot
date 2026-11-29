@@ -20,6 +20,7 @@ import httpx
 from .commands import (
     ACTION_LIMITS, SIMPLE_ACTIONS, normalize_command, parse_command, parse_number, validate_command,
 )
+from .gigachat import API as GIGACHAT_URL, GigaChat
 
 
 LOGGER = logging.getLogger(__name__)
@@ -51,11 +52,14 @@ WARM_PHRASES = ('Заказ пропущен.', 'Заказ уже недост�
 MODEL_LOCKS = {provider: threading.Lock() for provider in ('zipformer', 'vosk', 'vits', 'piper')}
 ZIPFORMER_FILES = ('encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt')
 CLIENTS: dict[bool, httpx.AsyncClient] = {}
+GIGA: GigaChat | None = None
+GIGACHAT_READ_ACTIONS = {'earnings', 'demand', 'repeat', 'explain', 'compare_orders', 'goal', 'strategy', 'shift_review', 'help'}
 LOCAL_PROMPT = (
     "Ты распознаёшь намерение водителя. Сделай один вызов driver_command. "
     "Работай только с полем utterance. Поле state содержит факты для контекста. "
     "Вопрос о выручке или заработке: earnings. О спросе: demand. О причинах совета: explain. "
     "Сравнение текущих заказов или выбор самого выгодного: compare_orders. "
+    "Прогресс до цели: goal. Куда ехать по спросу: strategy. Прибыль и разбор смены: shift_review. "
     "Минимальная цена или максимальная подача: set_filters с min_fare, max_pickup_km либо обоими полями. "
     "Для отдельного действия min_fare, max_pickup_km, bid или mute передавай число в value. "
     "accept, skip и bid только для явной просьбы выполнить это действие. "
@@ -79,9 +83,20 @@ def _client(*, local: bool = False) -> httpx.AsyncClient:
 
 
 async def shutdown() -> None:
+    global GIGA
     clients = list(CLIENTS.values())
     CLIENTS.clear()
+    if GIGA is not None:
+        await GIGA.close()
+        GIGA = None
     await asyncio.gather(*(client.aclose() for client in clients))
+
+
+def _gigachat():
+    global GIGA
+    if GIGA is None:
+        GIGA = GigaChat()
+    return GIGA
 
 
 def _installed(name: str) -> bool:
@@ -117,6 +132,11 @@ def provider_status() -> dict:
 
 
 def _llm_providers():
+    if key := os.getenv('GIGACHAT_AUTH_KEY'):
+        yield 'gigachat', GIGACHAT_URL, os.getenv('GIGACHAT_MODEL') or 'GigaChat-2', key.strip()
+        return
+    if os.getenv('DRIVE_LLM_PROVIDER', 'gigachat') == 'gigachat':
+        return
     if local_model := os.getenv('OLLAMA_MODEL'):
         url = os.getenv('OLLAMA_URL', 'http://127.0.0.1:11434').rstrip('/')
         key = os.getenv('OLLAMA_API_KEY', '')
@@ -141,14 +161,18 @@ async def model_connection() -> dict:
         return {'status': 'unconfigured', 'provider': None, 'model': None, 'local': False}
     for name, endpoint, model, key in providers:
         try:
-            response = await _client(local=name == 'ollama').get(
-                f'{endpoint}/models', timeout=2.5,
-                headers={'Authorization': f'Bearer {key}'} if key else None,
-            )
-            response.raise_for_status()
-            if any(row['id'] == model for row in response.json()['data']):
+            if name == 'gigachat':
+                models = await _gigachat().request('GET', '/models', key)
+            else:
+                response = await _client(local=name == 'ollama').get(
+                    f'{endpoint}/models', timeout=2.5,
+                    headers={'Authorization': f'Bearer {key}'} if key else None,
+                )
+                response.raise_for_status()
+                models = response.json()
+            if any(row['id'] == model for row in models['data']):
                 return {'status': 'ready', 'provider': name, 'model': model, 'local': name == 'ollama'}
-        except (httpx.HTTPError, ValueError, TypeError, KeyError):
+        except (httpx.HTTPError, ValueError, TypeError, KeyError, OSError):
             continue
     name, _, model, _ = providers[0]
     return {'status': 'offline', 'provider': name, 'model': model, 'local': name == 'ollama'}
@@ -166,7 +190,7 @@ def _live_context(context: dict) -> dict:
               'available_orders', 'orders', 'profile', 'preferences', 'active_filters',
               'filters', 'demand', 'stats', 'history', 'interactions', 'last_message', 'lang', 'locale',
               'current_zone', 'active', 'active_recommendation', 'recommendation', 'active_orders',
-              'zone', 'shift_time', 'shift_playing', 'recommendation_order_id', 'recent_dialogue'}
+              'zone', 'shift_time', 'shift_playing', 'recommendation_order_id', 'recent_dialogue', 'cockpit'}
     projection = {key: value for key, value in context.items() if key in fields}
     for key in ('available_orders', 'active_orders', 'orders', 'history', 'interactions', 'recent_dialogue'):
         if isinstance(projection.get(key), list):
@@ -190,6 +214,8 @@ def _source_amounts(text: str) -> set[float]:
 def _tool_result(response: dict, text: str, context: dict) -> dict | None:
     message = response['choices'][0]['message']
     calls = message.get('tool_calls') or []
+    if not calls and isinstance(message.get('function_call'), dict):
+        calls = [{'function': message['function_call']}]
     if not calls and not (message.get('content') or '').strip():
         return None
     if len(calls) != 1 or calls[0]['function']['name'] != 'driver_command':
@@ -228,8 +254,8 @@ async def resolve_command(text: str, context: dict) -> dict | None:
         local = name == 'ollama'
         # The small local router needs the active selection. Replaying earlier
         # commands here can make it classify the previous utterance again.
-        router_state = ({'current_order_id': projection.get('recommendation_order_id')}
-                        if local else projection)
+        router_state = ({'current_order_id': projection.get('recommendation_order_id')} if local else
+                        {} if context.get('archive_context') else projection)
         body = {
             'model': model, 'tools': [TOOL], 'tool_choice': 'required' if local else 'auto',
             'messages': [
@@ -243,15 +269,61 @@ async def resolve_command(text: str, context: dict) -> dict | None:
         if name == 'openrouter':
             body['provider'] = {'require_parameters': True}
         try:
+            if name == 'gigachat':
+                properties = TOOL['function']['parameters']['properties']
+                definition = {
+                    **TOOL['function'],
+                    'parameters': {'type': 'object', 'required': ['action'], 'properties': {
+                        'action': {'type': 'string', 'enum': sorted(GIGACHAT_READ_ACTIONS | {'abstain'})},
+                        'order_id': properties['order_id'],
+                    }},
+                }
+                body['functions'] = [definition]
+                body['function_call'] = {'name': 'driver_command'}
+                del body['tools'], body['tool_choice']
+                result = await _gigachat().request('POST', '/chat/completions', key, body)
+                intent = _tool_result(result, text, projection)
+                return intent if intent and intent['action'] in GIGACHAT_READ_ACTIONS else None
             response = await _client(local=local).post(
                 f'{endpoint}/chat/completions', json=body,
                 headers={'Authorization': f'Bearer {key}'} if key else None,
             )
             response.raise_for_status()
             return _tool_result(response.json(), text, projection)
-        except (httpx.HTTPError, KeyError, ValueError, TypeError, IndexError) as error:
+        except (httpx.HTTPError, KeyError, ValueError, TypeError, IndexError, OSError) as error:
             LOGGER.info('LLM provider %s unavailable (%s)', name, type(error).__name__)
     return None
+
+
+def general_questions_available() -> bool:
+    return bool(os.getenv('GIGACHAT_AUTH_KEY', '').strip())
+
+
+async def answer_question(text: str) -> str | None:
+    key = os.getenv('GIGACHAT_AUTH_KEY', '').strip()
+    if not key:
+        return None
+    prompt = (PROMPTS_DIR / 'general_questions.md').read_text(encoding='utf-8')
+    try:
+        data = await _gigachat().request('POST', '/chat/completions', key, {
+            'model': os.getenv('GIGACHAT_MODEL') or 'GigaChat-2', 'function_call': 'none',
+            'messages': [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': text}],
+            'temperature': 0.3, 'max_tokens': 120,
+        })
+        result = data['choices'][0]['message']
+        if result.get('function_call') or result.get('tool_calls'):
+            return None
+        answer = ' '.join(result['content'].split())
+        if not answer or re.search(
+            r'\b(?:я (?:принял|отклонил|записал|сделал|изменил)|'
+            r'(?:заказ|ставка|фильтр|оплата|цель) (?:принят[ао]?|записан[ао]?|измен[её]н[ао]?))\b',
+            answer, re.I,
+        ):
+            return None
+        return answer if len(answer) <= 180 else answer[:178].rsplit(' ', 1)[0] + '…'
+    except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
+        LOGGER.info('GigaChat question unavailable (%s)', type(error).__name__)
+        return None
 
 
 def _pcm_wav(audio: bytes) -> tuple[int, bytes]:

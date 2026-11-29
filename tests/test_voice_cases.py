@@ -1,12 +1,13 @@
 import asyncio
 import io
 import json
+import time
 import wave
 
 import httpx
 import pytest
 
-from backend.drive_copilot import ai
+from backend.drive_copilot import ai, gigachat
 from backend.drive_copilot.commands import parse_command, validate_command
 
 
@@ -64,6 +65,44 @@ def test_command_validation():
     assert validate_command({'action': 'set_filters', 'min_fare': 300, 'max_pickup_km': -1}) is None
 
 
+def test_gigachat_question_cannot_modify_shift(monkeypatch):
+    monkeypatch.setenv('GIGACHAT_AUTH_KEY', 'test-key')
+    monkeypatch.setenv('OLLAMA_MODEL', 'old-model')
+    calls = []
+
+    def provider(request):
+        if request.url.host == 'ngw.devices.sberbank.ru':
+            calls.append('oauth')
+            assert request.headers['Authorization'] == 'Basic test-key'
+            return httpx.Response(200, json={'access_token': 'ephemeral', 'expires_at': (time.time() + 1200) * 1000})
+        assert request.headers['Authorization'] == 'Bearer ephemeral'
+        body = json.loads(request.content)
+        if body['function_call'] == 'none':
+            calls.append('answer')
+            assert 'functions' not in body and 'tools' not in body
+            assert body['messages'][1]['content'] == 'Как работает навигация?'
+            return httpx.Response(200, json={'choices': [{'message': {'content': 'Навигация рассчитывает путь между точками.'}}]})
+        calls.append('route')
+        assert body['functions'][0]['name'] == 'driver_command'
+        assert json.loads(body['messages'][1]['content'])['state'] == {}
+        return httpx.Response(200, json={'choices': [{'message': {'function_call': {
+            'name': 'driver_command', 'arguments': {'action': 'accept'},
+        }}}]})
+
+    async def run():
+        adapter = gigachat.GigaChat()
+        async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as transport:
+            adapter.client = transport
+            monkeypatch.setattr(ai, '_gigachat', lambda: adapter)
+            assert ai.provider_status()['llm'] == ['gigachat']
+            text = 'Как работает навигация?'
+            assert await ai.resolve_command(text, {'archive_context': True, 'active_orders': [{'order_id': 'personal'}]}) is None
+            assert await ai.answer_question(text) == 'Навигация рассчитывает путь между точками.'
+
+    asyncio.run(run())
+    assert calls == ['oauth', 'route', 'answer']
+
+
 def tool_response(action, **arguments):
     return {'choices': [{'message': {'content': None, 'tool_calls': [{
         'function': {'name': 'driver_command', 'arguments': json.dumps({'action': action, **arguments})},
@@ -94,6 +133,8 @@ def test_llm_falls_back_on_invalid_tool_arguments(monkeypatch):
         assert state == {'zone': 4, 'recent_dialogue': [{'speaker': 'driver', 'text': 'Где спрос?'}]}
         return httpx.Response(200, json=tool_response('bid', value=450 if host == 'api.groq.com' else 500))
 
+    monkeypatch.setenv('DRIVE_LLM_PROVIDER', 'auto')
+    monkeypatch.delenv('GIGACHAT_AUTH_KEY', raising=False)
     monkeypatch.setenv('GROQ_API_KEY', 'test-only')
     monkeypatch.setenv('OPENROUTER_API_KEY', 'test-only')
     monkeypatch.setenv('OPENROUTER_MODEL', 'openrouter/free')

@@ -57,6 +57,7 @@ export function Opportunity({ order, isRecommended, playing, progress, onCommand
         <div><Icon name="clock" size={16}/><span>В пути<strong>{duration(order.trip_duration_s)}</strong></span></div>
       </div>
       <div className="offer-detail">
+        {order.estimate && <div className="offer-net"><strong>{money(order.estimate.profit)}</strong><span>после расходов · оценка</span><strong>{duration(order.estimate.duration_s)}</strong><span>с подачей</span></div>}
         {order.reasons.length > 0 && <p>{order.reasons.join(' · ')}</p>}
         {order.bid_probability != null && <div><span>Успех похожих ставок {Math.round(order.bid_probability * 100)}%</span></div>}
       </div>
@@ -128,7 +129,7 @@ export function History({ history, compact = false }: { history: HistoryItem[]; 
 
 export function ModelStatus({ connection }: { connection: ModelConnection | null }) {
   const label = connection?.status === 'ready' ? 'Подключена' : connection?.status === 'offline' ? 'Вне сети' :
-    connection?.status === 'unconfigured' ? 'Не настроена' : 'Проверяем связь'
+    connection?.status === 'unconfigured' ? 'Встроенные команды' : 'Проверяем связь'
   const name = connection?.model === 'qwen3:4b-instruct' ? 'Qwen3 4B Instruct' : connection?.model
   return <div className="model-status" role="status">
     <span className={`model-dot ${connection?.status === 'ready' ? 'ready' : ''}`}/>
@@ -143,8 +144,9 @@ export function Assistant({ history, connection, busy, onCommand, onSettings }: 
   const messages = history.slice(-24)
   const prompts = [
     ['Сравнить заказы', 'Сравни заказы'],
-    ['Объяснить совет', 'Чем выгоден предложенный вариант?'],
-    ['Проверить спрос', 'Где больше заказов?'],
+    ['Куда поехать', 'Куда лучше поехать?'],
+    ['Разобрать смену', 'Разбери смену'],
+    ['До цели', 'Сколько осталось до цели?'],
   ]
   return <Section title="Разговор о смене" className="assistant-panel" action={<button className="icon-button frame" onClick={onSettings} aria-label="Настройки ИИ"><Icon name="settings" size={18}/></button>}>
     <div className="assistant-header"><ModelStatus connection={connection}/></div>
@@ -165,9 +167,10 @@ export function Preferences({ profile, onSave, busy }: { profile: Profile; onSav
     event.preventDefault()
     const form = new FormData(event.currentTarget)
     const amount = (key: string) => { const value = String(form.get(key) ?? '').trim(); return value ? Number(value) : null }
-    onSave({ min_fare: amount('min_fare'), max_pickup_km: amount('max_pickup_km'), cost_per_km: amount('cost_per_km') ?? profile.cost_per_km, excluded_zones: String(form.get('excluded_zones') ?? '').split(/[,\n]/).map(value => value.trim()).filter(Boolean) })
+    onSave({ min_fare: amount('min_fare'), max_pickup_km: amount('max_pickup_km'), cost_per_km: amount('cost_per_km') ?? profile.cost_per_km, earnings_goal: amount('earnings_goal') ?? 0, excluded_zones: String(form.get('excluded_zones') ?? '').split(/[,\n]/).map(value => value.trim()).filter(Boolean) })
   }
   return <Section title="Предпочтения водителя"><form className="settings-form" onSubmit={save}>
+    <label>Цель выручки за смену, ₽<input name="earnings_goal" type="number" min="0" max="1000000" step="1" defaultValue={profile.earnings_goal ?? 3000}/></label>
     <label>Минимальная цена, ₽<input name="min_fare" type="number" min="0" max="100000" step="1" placeholder="Без ограничения" defaultValue={profile.min_fare ?? ''}/></label>
     <label>Подача до, км<input name="max_pickup_km" type="number" min="0.1" max="100" step="0.1" placeholder="Без ограничения" defaultValue={profile.max_pickup_km ?? ''}/></label>
     <label>Расходы на километр, ₽<input name="cost_per_km" type="number" min="0" max="200" step="0.1" defaultValue={profile.cost_per_km} required /></label>

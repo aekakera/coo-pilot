@@ -89,6 +89,14 @@ final class DriveApi {
         return jsonRequest("profile", patch);
     }
 
+    JSONObject analytics(String period) throws IOException {
+        return jsonRequest("analytics?period=" + period, null);
+    }
+
+    JSONObject expenses(String period, JSONObject entry) throws IOException {
+        return jsonRequest("analytics/expenses?period=" + period, entry);
+    }
+
     JSONArray shifts() throws IOException {
         JSONArray items = jsonRequest("shifts", null).optJSONArray("shifts");
         if (items == null) throw new IOException("Сервер не вернул список смен.");

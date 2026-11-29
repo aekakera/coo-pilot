@@ -5,6 +5,7 @@ import App from './App'
 import './theme.css'
 import './styles.css'
 import './offline.css'
+import './cockpit.css'
 
 function NetworkRoot() {
   const [online, setOnline] = useState(navigator.onLine)

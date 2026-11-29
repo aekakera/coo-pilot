@@ -28,6 +28,8 @@ export interface Order {
   bid_probability: number | null
   net_hour: number | null
   net_km: number | null
+  estimated_cost: number
+  estimate?: {pickup_road_m: number; duration_s: number; profit: number; cost_per_km: number} | null
   source: string
   expires_at: string | null
   decision?: 'bid' | 'skip' | null
@@ -49,6 +51,7 @@ export interface Profile {
   max_pickup_km: number | null
   excluded_zones: string[]
   cost_per_km: number
+  earnings_goal: number
   stt_provider: string
 }
 
@@ -91,6 +94,7 @@ export interface State {
   demand: Demand[]
   profile: Profile
   history: HistoryItem[]
+  cockpit?: Cockpit
   stats: {
     completed: number
     earnings: number | null
@@ -101,6 +105,42 @@ export interface State {
   diagnostics: {demo_only?: boolean; llm: string[]; stt: string[]; languages: string[]; tts?: string[]}
   speech: Speech[]
   muted_until: string | null
+}
+
+export interface Cockpit {
+  earnings: number
+  goal: number
+  remaining: number
+  elapsed_s: number
+  available: boolean
+  zone: {zone: string; orders: number; historical: boolean; orders_per_driver: number | null; slot_start: string | null} | null
+}
+
+export type Period = 'day' | 'week' | 'month'
+export interface ExpenseInput { fuel: number | null; other: number | null }
+export interface AnalyticsReport {
+  period: Period
+  demo: boolean
+  available: boolean
+  dataset: string
+  driver_id: string
+  shift_id: string
+  day: string
+  earnings: number | null
+  profit: number | null
+  cost: number | null
+  distance_m: number | null
+  elapsed_s: number
+  earnings_per_hour: number | null
+  fuel: number | null
+  expense_days: number
+  estimated_days: number
+  today_expense: ExpenseInput | null
+  series: {day: string; earnings: number | null; profit: number | null}[]
+  rides: number
+  orders: {order_id: string; shift_id: string; at: string; earnings: number; distance_m: number | null}[]
+  shifts: {shift_id: string; shift_start: string; shift_end: string}[]
+  tip: string
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {

@@ -105,6 +105,36 @@ def test_walkthrough_gives_time_to_check_each_feature(client, replay):
     assert demo.stats()["earnings"] == 540
 
 
+def test_analytics_is_causal_and_expenses_are_scoped(client, replay):
+    from backend.drive_copilot.analytics import report, save_expense
+
+    demo = Replay(replay.store, Rules(), "analytics", replay.store.select_shift("demo", "102"))
+    assert report(demo, "day")["earnings"] == 0
+    assert report(demo, "week")["earnings"] == 1760
+    assert report(demo, "month")["earnings"] == 3190
+    assert all(row["shift_id"] == "103" for row in report(demo, "week")["orders"])
+    demo.command({"action": "accept"}, "Бери", "1265", None)
+    at(demo, 139)
+    assert report(demo, "day")["orders"] == []
+    at(demo, 140)
+    assert report(demo, "day")["earnings"] == 540
+    assert report(demo, "day")["estimated_days"] == 1
+    save_expense(demo, 120, 30)
+    result = report(demo, "day")
+    assert (result["profit"], result["fuel"], result["estimated_days"]) == (390, 120, 0)
+    isolated = Replay(replay.store, Rules(), "other", demo.shift)
+    assert report(isolated, "day")["today_expense"] is None
+    save_expense(demo, None, None)
+    assert report(demo, "day")["estimated_days"] == 1
+
+    state = client.get("/api/state").json()
+    input_data = {"dataset": "demo", "shift_id": "102", "day": state["now"][:10], "fuel": 12, "other": 8}
+    assert client.post("/api/analytics/expenses", json=input_data).json()["profit"] == -20
+    assert client.post("/api/analytics/expenses", json=input_data | {"shift_id": "101"}).status_code == 409
+    assert client.post("/api/profile", json={"earnings_goal": 1200}).json()["cockpit"]["remaining"] == 1200
+    assert client.post("/api/command", json={"text": "Сколько осталось до цели?"}).json()["text"].endswith("1200 рублей.")
+
+
 def test_bundle_update_keeps_existing_data_and_rolls_back_invalid_demo(tmp_path):
     source = ROOT / "data" / "demo"
     store = Store(tmp_path / "demo.sqlite")
@@ -201,6 +231,8 @@ def test_final_archive_without_outcomes_and_unseen_shift(client):
                 writer = csv.DictWriter(csv_out, fields, extrasaction="ignore")
                 writer.writeheader()
                 for row in reader:
+                    if row.get("shift_id") in {"103", "104"}:
+                        continue
                     if "shift_id" in row:
                         row["shift_id"] = "999"
                     writer.writerow(row)
@@ -224,4 +256,4 @@ def test_invalid_archive_rolls_back(client):
         output.writestr("orders.csv", "order_id\n456\n")
     result = client.post("/api/import", files={"file": ("bad.zip", invalid.getvalue(), "application/zip")})
     assert result.status_code == 422
-    assert {row["shift_id"] for row in client.get("/api/shifts").json()["shifts"]} == {"101", "102"}
+    assert {row["shift_id"] for row in client.get("/api/shifts").json()["shifts"]} == {"101", "102", "103", "104"}

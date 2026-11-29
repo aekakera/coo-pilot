@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { Order, State } from './api'
 import { Icon } from './Icon'
@@ -6,16 +6,17 @@ import type { IconName } from './Icon'
 import { duration, Empty, History, km, money, number, time, zoneName } from './Panels'
 import { DriverMap } from './DriverMap'
 import { InstallOptions } from './Appearance'
+import { AnalyticsPanel, ChatThread, driverPrompts, OrderEconomics, ShiftBrief, ZoneCue } from './Cockpit'
 import './driver.css'
 
 type Screen = 'orders' | 'assistant' | 'history' | 'settings' | 'offer' | 'bid' | 'notifications' | 'map' | 'filters' | 'voice' | 'simulation'
 const titles: Record<Screen, string> = {
-  orders: 'Лента заказов', assistant: 'Помощник', history: 'История смены', settings: 'Настройки',
+  orders: 'Смена', assistant: 'Drivee AI', history: 'Аналитика', settings: 'Настройки',
   offer: 'Детали заказа', bid: 'Ставка', notifications: 'Смарт-уведомления', map: 'Карта спроса',
   filters: 'Параметры заказов', voice: 'Настройки помощника', simulation: 'Симулятор',
 }
 const tabs = [
-  ['orders', 'Заказы', 'list'], ['assistant', 'Помощник', 'mic'], ['history', 'Итоги', 'clock'], ['settings', 'Ещё', 'menu'],
+  ['orders', 'Смена', 'wheel'], ['assistant', 'Помощник', 'mic'], ['history', 'Аналитика', 'chart'], ['settings', 'Ещё', 'menu'],
 ] as const
 
 function Route({ order }: { order: Order }) {
@@ -36,6 +37,7 @@ function OrderTicket({ order, expanded, busy, recommended, onOpen, onAccept }: {
     <div className="ticket-price"><strong>{money(order.price)}</strong><span className={recommended ? 'ticket-recommended' : ''}>{recommended ? 'Рекомендуем' : '№ ' + order.order_id}</span></div>
     <Route order={order}/>
     <Metrics order={order}/>
+    <OrderEconomics order={order} detailed={expanded}/>
     {!expanded && <>
       {!order.eligible && order.reasons[0] && <p className="pickup-line">{order.reasons[0]}</p>}
       <div className="ticket-actions"><button disabled={busy || !!order.decision} onClick={onAccept}>{order.decision === 'bid' ? 'Ставка записана' : order.decision === 'skip' ? 'Пропущен' : 'Принять'}</button><button onClick={onOpen} aria-label={'Детали заказа ' + order.order_id}><Icon name="forward"/></button></div></>}
@@ -85,7 +87,6 @@ export function DriverApp(p: Props) {
     window.addEventListener('popstate', restore)
     return () => window.removeEventListener('popstate', restore)
   }, [])
-  const [typing, setTyping] = useState(false)
   const [text, setText] = useState('')
   const go = (next: Screen, orderId = '') => {
     if (screen === next && id === orderId) return
@@ -99,6 +100,10 @@ export function DriverApp(p: Props) {
   const best = state.recommendation
   const back = () => window.history.back()
   const homeTab = tabs.some(([key]) => key === screen)
+  const conversationEnd = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (screen === 'assistant') conversationEnd.current?.scrollIntoView({ block: 'nearest' })
+  }, [screen, state.history.length, p.reply])
   const showTickets = (orders: Order[]) => orders.length ? orders.map(o => <OrderTicket key={o.order_id} order={o} busy={p.busy} recommended={o.order_id === best?.order_id} onOpen={() => openOrder(o,'offer')} onAccept={() => p.command('Бери',o.order_id)}/>) : <Empty icon="list" title="Заказов пока нет"/>
   useEffect(() => {
     if (!p.mic) return
@@ -111,31 +116,46 @@ export function DriverApp(p: Props) {
       {screen === 'orders' && <button aria-label="Смарт-уведомления" onClick={() => go('notifications')}><Icon name="bell"/>{state.notifications.length > 0 && <i/>}</button>}
       {screen === 'assistant' && <button aria-label="Настройки помощника" onClick={() => go('voice')}><Icon name="settings"/></button>}</header>
     <main className="driver-body" key={screen}>{p.feedback}
-      {screen === 'orders' && <><div className="driver-summary"><button onClick={() => go('history')}><small>{state.shift.demo ? 'Демо-смена' : 'Смена'} · {time(state.now).slice(0,5)}</small><strong>{state.stats.earnings == null ? 'Итоги смены' : money(state.stats.earnings)} <Icon name="forward" size={16}/></strong></button><button role="switch" aria-checked={state.playing} disabled={p.busy || state.progress >= 1} onClick={p.togglePlayback}><small>{state.playing ? 'На линии' : state.progress >= 1 ? 'Завершена' : 'На паузе'}</small><i className="driver-switch"/></button></div>
+      {screen === 'orders' && <>
+        <ShiftBrief state={state} busy={p.busy} onToggle={p.togglePlayback} onGoal={() => go('filters')}/>
         <div className="feed-map"><DriverMap state={state} order={best} compact/></div>
         <section className="feed-sheet" aria-labelledby="feed-title">
-          <div className="driver-caption"><h2 id="feed-title">В ленте <span>{state.orders.length}</span></h2><button onClick={() => go('filters')}><Icon name="settings" size={17}/>Фильтры</button></div>
+          <ZoneCue state={state} onOpen={() => go('map')}/>
+          <div className="driver-caption"><h2 id="feed-title">Заказы <span>{state.orders.length}</span></h2><button onClick={() => go('filters')}><Icon name="settings" size={17}/>Фильтры</button></div>
           <div className="driver-feed">{showTickets(state.orders)}</div>
         </section></>}
       {screen === 'notifications' && (state.notifications.length ? showTickets(state.notifications) : <Empty icon="bell" title="Уведомлений пока нет"/>)}
-      {screen === 'map' && <DriverMap state={state} order={best}/>}
-      {screen === 'assistant' && <div className="driver-assistant"><div className="spoken-card" aria-live="polite"><Icon name="wave" size={27}/>{p.reply ? <p>{p.reply}</p> : <><h2>{best ? 'Рекомендую этот заказ' : 'Спросите о заказах'}</h2>{best?.reasons.length ? <p>{best.reasons.join('. ')}</p> : null}</>}</div>
-        {best && <OrderTicket expanded order={best} busy={p.busy} recommended onOpen={() => openOrder(best,'offer')} onAccept={() => p.command('Бери',best.order_id)}/>}
-        <div className="voice-actions">{best && <><button disabled={p.busy} onClick={() => p.command('Бери',best.order_id)}>Бери</button><button disabled={p.busy} onClick={() => p.command('Пропусти',best.order_id)}>Пропусти</button><button onClick={() => openOrder(best,'bid')}>Ставка {best.bid ?? best.price}</button></>}<button disabled={p.busy} onClick={() => p.command('Сравни заказы')}>Сравнить заказы</button></div>
-        <div className="voice-control"><button aria-label="Ввести текст" aria-expanded={typing} onClick={() => setTyping(!typing)}><Icon name="keyboard"/></button><button className="voice-primary" aria-label={p.mic ? 'Выключить микрофон' : 'Включить микрофон'} aria-pressed={p.mic} onClick={p.toggleMic}><Icon name={p.mic ? 'wave' : 'mic'} size={32}/></button><button aria-label="Вернуться в ленту" onClick={() => { if (p.mic) p.toggleMic(); go('orders') }}><Icon name="close"/></button></div>
-        <small className="voice-instruction">{p.mic ? p.voiceLabel : 'Нажмите, чтобы говорить'}</small>
-        {typing && <form className="typed-command" onSubmit={e => { e.preventDefault(); if (text.trim()) { p.command(text); setText('') } }}><input aria-label="Команда" placeholder="Введите команду" value={text} maxLength={240} onChange={e => setText(e.target.value)}/><button aria-label="Отправить команду" disabled={p.busy || !text.trim()}><Icon name="send"/></button></form>}</div>}
+      {screen === 'map' && <DriverMap state={state}/>}
+      {screen === 'assistant' && <div className="driver-assistant">
+        {best && <div className="spoken-card assistant-pick"><Icon name="wave" size={22}/><div><h2>Совет по заказу</h2><p>{best.reasons.join(' · ')}</p></div><button className="button secondary" onClick={() => openOrder(best,'offer')}>Заказ</button></div>}
+        <ChatThread history={state.history}/>
+        {p.reply && !state.history.some(item => item.speaker === 'assistant' && item.text === p.reply) && <div className="driver-answer" role="status">{p.reply}</div>}
+        <div ref={conversationEnd}/>
+      </div>}
       {(screen === 'bid' || screen === 'offer') && (current ? screen === 'bid' ? <BidEditor key={current.order_id} order={current} busy={p.busy} send={v => p.command('Ставь ' + v,current.order_id)}/> : <><OrderTicket expanded order={current} recommended={best?.order_id === current.order_id} busy={p.busy} onOpen={() => {}} onAccept={() => {}}/><section className="bid-details"><h2>Заказ № {current.order_id}</h2><p>{current.reasons.join(' · ')}</p><DriverMap state={state} order={current} compact/></section><div className="offer-choice"><button className="driver-cta" disabled={p.busy || !!current.decision} onClick={() => p.command('Бери',current.order_id)}>Принять за {money(current.price)}</button><button disabled={p.busy || !!current.decision} onClick={() => openOrder(current,'bid')}>Своя ставка</button></div></> : <Empty icon="clock" title="Заказ уже покинул ленту"/>)}
-      {screen === 'history' && <><div className="history-totals"><span>Выручка<strong>{money(state.stats.earnings)}</strong></span><span>Поездки<strong>{state.stats.completed}</strong></span></div><h2 className="driver-group">Смена № {state.shift.shift_id}</h2><History history={state.history}/><a className="export-log" href="/api/log.csv" download>Скачать журнал смены <Icon name="download" size={17}/></a><SettingRow icon="history" label="Выбрать смену" onClick={() => go('simulation')}/></>}
+      {screen === 'history' && <><AnalyticsPanel state={state} ask={() => { go('assistant'); p.command('Разбери смену') }}/>
+        <details className="report-details"><summary>Журнал команд</summary><History history={state.history}/><a className="export-log" href="/api/log.csv" download>Скачать журнал <Icon name="download" size={17}/></a></details>
+        <SettingRow icon="history" label="Выбрать смену" onClick={() => go('simulation')}/></>}
       {screen === 'settings' && <><div className="driver-profile"><span><Icon name="user" size={29}/></span><div><strong>Водитель {state.shift.driver_id}</strong><small>{state.shift.dataset_name || state.shift.dataset}</small></div></div>
         <h2 className="driver-group">Параметры заказов</h2><SettingRow icon="circle" label="Минимальная цена" value={money(state.profile.min_fare)} onClick={() => go('filters')}/><SettingRow icon="route" label="До места подачи" value={state.profile.max_pickup_km == null ? 'Любая' : number(state.profile.max_pickup_km) + ' км'} onClick={() => go('filters')}/><SettingRow icon="settings" label="Все фильтры" onClick={() => go('filters')}/>
         <h2 className="driver-group">Помощник</h2><button className="driver-setting" role="switch" aria-checked={p.sound} onClick={p.toggleSound}><Icon name="speaker" size={19}/><span>Звуковые подсказки</span><i className="driver-switch"/></button><SettingRow icon="mic" label="Голос и модель" value="Русский" onClick={() => go('voice')}/>
-        <h2 className="driver-group">Смена</h2><SettingRow icon="pin" label="Карта спроса" onClick={() => go('map')}/><SettingRow icon="wheel" label="Симулятор" onClick={() => go('simulation')}/>
+        <h2 className="driver-group">Смена</h2><SettingRow icon="pin" label="Карта спроса" onClick={() => go('map')}/><SettingRow icon="wheel" label="Симулятор" onClick={() => go('simulation')}/><SettingRow icon="chart" label="Цель выручки" value={state.profile.earnings_goal ? money(state.profile.earnings_goal) : 'Не задана'} onClick={() => go('filters')}/>
         <h2 className="driver-group">Приложение</h2><label className="driver-setting"><Icon name="phone" size={19}/><span>Оформление</span>{p.appearance}</label>
         {p.showDashboard && <a className="driver-setting" href="/?view=dashboard"><Icon name="activity" size={19}/><span>Пульт смены</span><Icon name="forward" size={16}/></a>}<InstallOptions/></>}
       {screen === 'filters' && p.filters}{screen === 'voice' && p.voice}{screen === 'simulation' && p.simulation}
       {p.reply && ['orders','bid','offer'].includes(screen) && <div className="driver-answer" role="status">{p.reply}</div>}
     </main>
+    {screen === 'assistant' && <div className="assistant-dock">
+      <div className="quick-commands" aria-label="Быстрые команды">
+        {driverPrompts.map(([label, command]) => <button key={label} disabled={p.busy} onClick={() => p.command(command)}>{label}</button>)}
+        {best && <><button disabled={p.busy} onClick={() => p.command('Бери', best.order_id)}>Принять {money(best.price)}</button><button disabled={p.busy} onClick={() => p.command('Пропусти', best.order_id)}>Пропустить</button><button onClick={() => openOrder(best,'bid')}>Своя ставка</button></>}
+      </div>
+      <form className="assistant-compose" onSubmit={e => { e.preventDefault(); if (text.trim() && !p.busy) { p.command(text); setText('') } }}>
+        <button type="button" className="assistant-mic" aria-label={p.mic ? 'Выключить микрофон' : 'Включить микрофон'} aria-pressed={p.mic} title={p.voiceLabel} onClick={p.toggleMic}><Icon name={p.mic ? 'wave' : 'mic'} size={22}/></button>
+        <input aria-label="Команда" placeholder="Спросите о смене" value={text} maxLength={240} onChange={e => setText(e.target.value)}/>
+        <button aria-label="Отправить команду" disabled={p.busy || !text.trim()}><Icon name="send" size={20}/></button>
+      </form>
+    </div>}
     <nav className="driver-tabbar" aria-label="Основная навигация">{tabs.map(([key,label,icon]) => <button key={key} aria-current={screen === key ? 'page' : undefined} onClick={() => go(key)}><span><Icon name={icon} size={22}/></span>{label}</button>)}</nav>
   </div>
 }
