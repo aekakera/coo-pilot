@@ -141,6 +141,10 @@ class Store:
                 CREATE TABLE IF NOT EXISTS demo_seed (id INTEGER PRIMARY KEY CHECK (id = 1), digest TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS profiles (session_id TEXT PRIMARY KEY, data TEXT);
                 CREATE TABLE IF NOT EXISTS events (run_id TEXT, seq INTEGER, data TEXT, PRIMARY KEY(run_id, seq));
+                CREATE TABLE IF NOT EXISTS driver_expenses (
+                    session_id TEXT, dataset TEXT, driver_id TEXT, day TEXT, fuel INTEGER, other INTEGER,
+                    PRIMARY KEY(session_id, dataset, driver_id, day)
+                );
             """)
 
     @contextmanager
@@ -318,6 +322,30 @@ class Store:
                 if row["bid_ts"] <= row["accept_ts"] <= row["done_ts"] and row["accept_ts"]:
                     result.append((parse_time(row["done_ts"]), "completed", dict(row)))
             return sorted(result, key=lambda event: event[0])
+
+    def past_activity(self, shift, before, since):
+        dataset = shift["dataset"]
+        if not shift["has_bids"]:
+            return [], []
+        with self.connect() as db:
+            shifts = [dict(row) for row in db.execute(
+                f"""SELECT shift_id, shift_start, shift_end FROM {table(dataset, 'shifts')}
+                    WHERE driver_id=? AND shift_end BETWEEN ? AND ? AND shift_id<>?
+                    AND shift_start < shift_end ORDER BY shift_start""",
+                (shift["driver_id"], stamp(since), stamp(before), shift["shift_id"]),
+            )]
+            rides = []
+            for past in shifts:
+                rides.extend(dict(row) for row in db.execute(
+                    f"""SELECT b.order_id, b.shift_id, b.done_ts, b.bid_price, b.pickup_m, o.trip_distance_m
+                        FROM {table(dataset, 'bids')} AS b
+                        LEFT JOIN {table(dataset, 'orders')} AS o ON o.order_id=b.order_id AND o.created_ts<=b.bid_ts
+                        WHERE b.shift_id=? AND b.driver_id=? AND b.outcome='done'
+                        AND b.bid_ts<=b.accept_ts AND b.accept_ts<>'' AND b.accept_ts<=b.done_ts
+                        AND b.done_ts BETWEEN ? AND ? ORDER BY b.done_ts""",
+                    (past["shift_id"], shift["driver_id"], max(past["shift_start"], stamp(since)), past["shift_end"]),
+                ))
+        return shifts, rides
 
     def orders(self, dataset, ids, now):
         if not ids:

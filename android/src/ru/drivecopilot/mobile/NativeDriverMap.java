@@ -51,9 +51,11 @@ public final class NativeDriverMap extends FrameLayout {
     private final TextView modeButton, openButton, locateButton, routeButton, message;
     private final LinearLayout zoomControls, routeControls, credits;
     private List<Zone> zones = Collections.emptyList();
+    private final List<Point> nearbyOrders = new ArrayList<>();
     private String activeShift = "";
     private String pickupZone = "", destinationZone = "";
     private Point pickup, destination, current, manualStart, manualEnd, zoneAnchor;
+    private Point prospectPoint;
     private Road road;
     private Runnable openAction, locateAction;
     private boolean diagram = true, explicitMode, manual, routing;
@@ -193,18 +195,34 @@ public final class NativeDriverMap extends FrameLayout {
         }
         List<Zone> updated = new ArrayList<>();
         JSONArray demand = state == null ? null : state.optJSONArray("demand");
+        JSONObject cockpit = state == null ? null : state.optJSONObject("cockpit");
+        JSONObject prospect = cockpit == null ? null : cockpit.optJSONObject("zone");
+        String suggestedZone = prospect == null ? "" : prospect.optString("zone");
         Point firstZone = null;
+        prospectPoint = null;
         if (demand != null) {
             for (int i = 0; i < demand.length(); i++) {
                 JSONObject row = demand.optJSONObject(i);
                 if (row == null || row.isNull("zone")) continue;
                 Point center = point(row, "zone_lat", "zone_lon");
+                if (row.optString("zone").equals(suggestedZone)) prospectPoint = center;
                 int orders = row.optInt("orders", -1);
                 if (firstZone == null && center != null && orders >= 0) firstZone = center;
                 updated.add(new Zone(row.optString("zone"), orders, center));
             }
         }
         zones = updated;
+        nearbyOrders.clear();
+        JSONArray orders = state == null ? null : state.optJSONArray("orders");
+        if (orders != null) {
+            for (int i = 0; i < orders.length() && nearbyOrders.size() < 6; i++) {
+                JSONObject other = orders.optJSONObject(i);
+                if (other == null || !other.isNull("decision")
+                        || (order != null && order.optString("order_id").equals(other.optString("order_id")))) continue;
+                Point pickupPoint = point(other, "pickup_lat", "pickup_lon");
+                if (pickupPoint != null) nearbyOrders.add(pickupPoint);
+            }
+        }
         pickupZone = order == null ? "" : order.optString("from_zone", "");
         destinationZone = order == null ? "" : order.optString("to_zone", "");
         Point from = point(order, "pickup_lat", "pickup_lon");
@@ -218,8 +236,8 @@ public final class NativeDriverMap extends FrameLayout {
             else if (from != null || to != null) surface.centerOn(from != null ? from : to, 15);
         }
         if (from == null && to == null && firstZone != null && zoneAnchor == null && !manual && current == null) {
-            surface.centerOn(firstZone, 13);
-            zoneAnchor = firstZone;
+            zoneAnchor = prospectPoint != null ? prospectPoint : firstZone;
+            surface.centerOn(zoneAnchor, 13);
         }
         if (!explicitMode) switchMode(from == null && to == null && firstZone == null);
         updateControls();
@@ -670,6 +688,13 @@ public final class NativeDriverMap extends FrameLayout {
                     text(canvas, String.valueOf(zone.orders), screenX(zone.center), screenY(zone.center) + dp(4), 11, ink, true);
                 }
             }
+            for (Point order : nearbyOrders) {
+                paint.setColor(panel);
+                canvas.drawCircle(screenX(order), screenY(order), dp(5), paint);
+                paint.setColor(ink);
+                canvas.drawCircle(screenX(order), screenY(order), dp(3), paint);
+            }
+            marker(canvas, prospectPoint, 0xff96ea28, "Спрос");
             if (road != null) drawRoad(canvas);
             marker(canvas, start(), green, "Подача");
             marker(canvas, end(), ink, "Назначение");

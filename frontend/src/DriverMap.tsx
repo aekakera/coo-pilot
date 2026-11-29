@@ -31,11 +31,11 @@ function pin(layer: L.LayerGroup, location: Point, text: string, color: string) 
 
 export function DriverMap({ state, order, compact = false }: { state: State; order?: Order | null; compact?: boolean }) {
   return <MapPanel key={state.shift.dataset + ':' + state.shift.shift_id} demand={state.demand} order={order} compact={compact}
-    autoRoute={!!state.shift.demo}/>
+    autoRoute={!!state.shift.demo} selectedZone={state.cockpit?.zone?.zone} orders={state.orders}/>
 }
 
-function MapPanel({ demand, order, compact, autoRoute }: {
-  demand: State['demand']; order?: Order | null; compact: boolean; autoRoute: boolean;
+function MapPanel({ demand, order, compact, autoRoute, selectedZone, orders }: {
+  demand: State['demand']; order?: Order | null; compact: boolean; autoRoute: boolean; selectedZone?: string; orders: Order[];
 }) {
   const container = useRef<HTMLDivElement>(null)
   const map = useRef<L.Map | null>(null)
@@ -62,7 +62,12 @@ function MapPanel({ demand, order, compact, autoRoute }: {
     return xy && d.orders != null ? [{ xy, name: d.zone, orders: d.orders }] : []
   })
   const demandKey = JSON.stringify(geoDemand)
-  const initial = useRef<Point>(start || end || geoDemand[0]?.xy || overview)
+  const selectedPoint = demand.find(d => d.zone === selectedZone)
+  const zoneKey = JSON.stringify(point(selectedPoint?.zone_lat, selectedPoint?.zone_lon))
+  const nearby = orders.filter(o => o.order_id !== order?.order_id && !o.decision).slice(0, 6)
+    .flatMap(o => point(o.pickup_lat, o.pickup_lon) ? [{ xy: point(o.pickup_lat, o.pickup_lon)!, price: o.price, id: o.order_id }] : [])
+  const nearbyKey = JSON.stringify(nearby)
+  const initial = useRef<Point>(start || end || point(selectedPoint?.zone_lat, selectedPoint?.zone_lon) || geoDemand[0]?.xy || overview)
   const [initialView, setInitialView] = useState(!start && !end && !geoDemand.length)
 
   useEffect(() => {
@@ -101,6 +106,22 @@ function MapPanel({ demand, order, compact, autoRoute }: {
     }
     return () => { layer.remove() }
   }, [demandKey, showDemand])
+
+  useEffect(() => {
+    const instance = map.current
+    if (!instance) return
+    const layer = L.layerGroup().addTo(instance)
+    for (const mark of JSON.parse(nearbyKey) as typeof nearby) {
+      L.circleMarker(mark.xy, { radius: 5, weight: 2, color: '#fff', fillColor: '#373c46', fillOpacity: 1 })
+        .bindTooltip(label(`Заказ № ${mark.id} · ${mark.price} ₽`)).addTo(layer)
+    }
+    const zone = JSON.parse(zoneKey) as Point | null
+    if (zone && selectedZone) {
+      L.circleMarker(zone, { radius: 10, weight: 2, color: '#146414', fillColor: '#96ea28', fillOpacity: .82 })
+        .bindTooltip(label('Зона ' + selectedZone)).addTo(layer)
+    }
+    return () => { layer.remove() }
+  }, [nearbyKey, zoneKey, selectedZone])
 
   useEffect(() => {
     const instance = map.current

@@ -15,6 +15,7 @@ class Profile:
     max_pickup_km: float | None = None
     excluded_zones: list[str] = field(default_factory=list)
     cost_per_km: float = 14
+    earnings_goal: int = 3000
     stt_provider: str = "auto"
 
     def export(self):
@@ -124,4 +125,10 @@ class Rules:
             "source": source, "expires_at": expires, "score": score, "eligible": not failures,
             "reasons": reasons, "bid": bid, "bid_probability": probability,
             "net_hour": net_hour, "net_km": net_km, "estimated_cost": round(cost),
+            "estimate": {
+                "pickup_road_m": round(road_km * 1000),
+                "duration_s": round(seconds),
+                "profit": round(net),
+                "cost_per_km": profile.cost_per_km,
+            } if pickup is not None else None,
         }

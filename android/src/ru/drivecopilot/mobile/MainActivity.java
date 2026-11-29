@@ -18,12 +18,16 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.text.InputFilter;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -65,6 +69,8 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     private DriverVoice.State voiceState = DriverVoice.State.IDLE;
     private DriverUi ui;
     private JSONObject state;
+    private JSONObject analytics;
+    private String reportPeriod = "day", reportKey = "", loadingReportKey = "";
     private Screen screen = Screen.ORDERS, orderBack = Screen.ORDERS;
     private String orderId, mapOrderId;
     private int bid;
@@ -73,7 +79,8 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     private String connectionError = "", reply = "", caption = "", captionTitle = "", signature = "";
     private LinearLayout root, header, body, footer, banner, captionRow;
     private ScrollView scroll;
-    private TextView captionLabel, captionValue, micLabel, shiftClock;
+    private TextView captionLabel, captionValue, micLabel, shiftClock, elapsedLabel;
+    private String typedCommand = "";
     private View micIcon;
     private LinearLayout mapDemand;
     private View micButton;
@@ -100,6 +107,8 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         voice = new DriverVoice(this, api, this);
         voiceState = DriverVoice.State.IDLE;
         state = null;
+        analytics = null;
+        reportKey = loadingReportKey = "";
         pending = false;
         polling = false;
         connectedOnce = false;
@@ -359,8 +368,8 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         String title;
         switch (screen) {
             case MAP: title = "Карта"; break;
-            case ASSISTANT: title = "Помощник"; break;
-            case HISTORY: title = "Итоги смены"; break;
+            case ASSISTANT: title = "Drivee AI"; break;
+            case HISTORY: title = "Аналитика"; break;
             case SETTINGS: title = "Настройки"; break;
             case ORDER: title = "Детали заказа"; break;
             case BID: title = "Ставка"; break;
@@ -368,7 +377,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             case FILTERS: title = "Фильтры"; break;
             case VOICE: title = "Голос и язык"; break;
             case SHIFT: title = "Симулятор"; break;
-            default: title = "Лента заказов";
+            default: title = "Смена";
         }
         TextView heading = ui.text(title, 29, ui.text, true);
         if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
@@ -395,6 +404,37 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         captionSpace.setMargins(ui.dp(16), ui.dp(5), ui.dp(16), ui.dp(4));
         footer.addView(captionRow, captionSpace);
 
+        if (screen == Screen.ASSISTANT) {
+            LinearLayout compose = ui.row();
+            compose.setPadding(ui.dp(16), ui.dp(4), ui.dp(16), 0);
+            EditText input = new EditText(this);
+            input.setSingleLine(true);
+            input.setHint("Спросите о смене");
+            input.setText(typedCommand);
+            input.setTextColor(ui.text);
+            input.setHintTextColor(ui.muted);
+            input.setTextSize(16);
+            input.setMinimumHeight(ui.dp(48));
+            input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(240)});
+            input.setPadding(ui.dp(10), 0, ui.dp(7), 0);
+            input.setBackground(ui.shape(ui.background, 12, true));
+            input.addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence s, int start, int before, int count) { typedCommand = s.toString(); }
+                @Override public void afterTextChanged(Editable value) {}
+            });
+            compose.addView(input, new LinearLayout.LayoutParams(0, WRAP, 1));
+            compose.addView(ui.iconButton("send", "Отправить команду", () -> {
+                String message = typedCommand.trim();
+                if (message.isEmpty()) return;
+                if (pending || state == null) { notifyError("Дождитесь ответа."); return; }
+                input.setText("");
+                hideKeyboard();
+                command(message, null, null);
+            }));
+            ui.add(footer, compose, 0);
+        }
+
         LinearLayout mic = ui.row();
         mic.setGravity(Gravity.CENTER);
         mic.setMinimumHeight(ui.dp(screen == Screen.ASSISTANT ? 62 : 50));
@@ -414,9 +454,9 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             ui.separator(footer, 3);
             LinearLayout tabs = ui.row();
             tabs.setPadding(ui.dp(6), ui.dp(3), ui.dp(6), ui.dp(4));
-            addTab(tabs, Screen.ORDERS, "Заказы", "list");
+            addTab(tabs, Screen.ORDERS, "Смена", "clock");
             addTab(tabs, Screen.ASSISTANT, "Помощник", "mic");
-            addTab(tabs, Screen.HISTORY, "Итоги", "clock");
+            addTab(tabs, Screen.HISTORY, "Аналитика", "chart");
             addTab(tabs, Screen.SETTINGS, "Ещё", "menu");
             footer.addView(tabs, new LinearLayout.LayoutParams(MATCH, WRAP));
         }
@@ -460,13 +500,14 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             case ORDERS: return screen + "|" + state.optBoolean("playing") + "|" + (state.optDouble("progress", 0) >= 1)
                     + "|" + array(state, "orders") + "|" + array(state, "notifications").length()
                     + "|" + object(state, "stats").optDouble("earnings", 0)
+                    + "|" + object(state, "cockpit").optInt("goal") + "|" + object(object(state, "cockpit"), "zone")
                     + "|" + object(state, "recommendation").optString("order_id");
-            case ASSISTANT: return screen + "|" + object(state, "recommendation").toString() + "|" + reply;
+            case ASSISTANT: return screen + "|" + object(state, "recommendation") + "|" + array(state, "history") + "|" + reply;
             case MAP: return screen + "|" + array(state, "demand").toString() + mapOrder() + "|" + state.optString("zone");
             case ORDER: return screen + "|" + orderId + "|" + selected;
             case BID: return screen + "|" + orderId + "|" + (selected == null ? "gone" : selected.optString("decision"));
             case ALERTS: return screen + "|" + array(state, "notifications");
-            case HISTORY: return screen + "|" + object(state, "stats") + array(state, "history");
+            case HISTORY: return screen + "|" + analyticsKey() + "|" + array(state, "history");
             case SHIFT: return screen + "|" + object(state, "shift") + state.optBoolean("playing") + state.optDouble("speed");
             case FILTERS:
             case SETTINGS:
@@ -482,6 +523,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         if (!force && signature.equals(next)) {
             if (shiftClock != null && state != null)
                 shiftClock.setText(screen == Screen.ORDERS ? feedClock() : shiftTime());
+            if (elapsedLabel != null) elapsedLabel.setText(elapsedText());
             if (screen == Screen.ORDERS && map != null) map.setProjection(state, state.optJSONObject("recommendation"));
             return;
         }
@@ -494,6 +536,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         int y = preserveScroll ? scroll.getScrollY() : 0;
         if (map != null) { map.close(); map = null; }
         shiftClock = null;
+        elapsedLabel = null;
         body.removeAllViews();
         if (state == null && screen != Screen.SETTINGS) {
             placeholder(attempted ? "Не удалось открыть смену" : "Открываем смену…", connectionError);
@@ -518,23 +561,42 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
 
     private void showFeed() {
         boolean playing = state.optBoolean("playing"), finished = state.optDouble("progress", 0) >= 1;
+        JSONObject cockpit = object(state, "cockpit");
+        LinearLayout brief = panel(ui.surface);
         LinearLayout shift = ui.row();
-        shift.setPadding(ui.dp(12), ui.dp(6), ui.dp(6), ui.dp(6));
-        shift.setBackground(ui.shape(ui.surface, 16, false));
         LinearLayout totals = ui.column();
         shiftClock = ui.text(feedClock(), 12, ui.muted, false);
         ui.add(totals, shiftClock, 0);
-        JSONObject stats = object(state, "stats");
-        ui.add(totals, ui.text(stats.isNull("earnings") ? "Итоги смены" : money(stats, "earnings"), 19, ui.text, true), 3);
+        String earned = cockpit.optBoolean("available") ? money(cockpit, "earnings") : money(object(state, "stats"), "earnings");
+        ui.add(totals, ui.text("Выручка смены", 12, ui.muted, false), 5);
+        ui.add(totals, ui.text(earned, 34, ui.text, true), 2);
+        elapsedLabel = ui.text(elapsedText(), 12, ui.muted, false);
+        ui.add(totals, elapsedLabel, 4);
         ui.tappable(totals, Color.TRANSPARENT, 11, false, () -> navigate(Screen.HISTORY));
         shift.addView(totals, new LinearLayout.LayoutParams(0, WRAP, 1));
-        TextView toggle = ui.button(finished ? "Завершена" : playing ? "На линии" : "На паузе", playing,
+        TextView toggle = ui.button(finished ? "Завершена" : playing ? "Пауза" : "Начать смену", !finished,
                 () -> { if (finished) navigate(Screen.SHIFT); else playback(playing ? "pause" : "play", 1); });
         toggle.setTextSize(13);
         toggle.setContentDescription(finished ? "Смена завершена. Открыть симулятор" : playing ? "На линии. Поставить на паузу" : "На паузе. Запустить смену");
         shift.addView(toggle);
-        ui.add(body, shift, 0);
+        ui.add(brief, shift, 0);
+        int goal = cockpit.optInt("goal");
+        String label = goal > 0 ? "Цель " + money(goal) : "Задать цель";
+        String value = cockpit.optBoolean("available") && goal > 0
+                ? (cockpit.optInt("remaining") > 0 ? "Осталось " + money(cockpit.optInt("remaining")) : "Достигнута") : "";
+        ui.add(brief, settingRow(label, value, () -> navigate(Screen.FILTERS)), 7);
+        if (goal > 0 && cockpit.optBoolean("available"))
+            progressBar(brief, goal, cockpit.optInt("earnings"), "Прогресс выручки", 4);
+        ui.add(body, brief, 0);
         setupMap(true, state.optJSONObject("recommendation"));
+        JSONObject zone = cockpit.optJSONObject("zone");
+        if (zone != null) {
+            String reason = zone.optBoolean("historical") ? "По истории" : zone.optInt("orders") + " заказов в срезе";
+            ui.add(body, settingRow(zone(zone.optString("zone")), reason, () -> {
+                mapOrderId = null;
+                navigate(Screen.MAP);
+            }), 6);
+        }
 
         JSONArray orders = array(state, "orders");
         LinearLayout heading = ui.row();
@@ -552,7 +614,19 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     }
 
     private String feedClock() {
-        return (object(state, "shift").optBoolean("demo") ? "Демо-смена" : "Смена") + " · " + time(state.optString("now"));
+        return (object(state, "shift").optBoolean("demo") ? "DEMO" : "Смена") + " · " + time(state.optString("now"));
+    }
+
+    private String elapsedText() { return "Время смены · " + object(state, "cockpit").optInt("elapsed_s") / 60 + " мин"; }
+
+    private void progressBar(LinearLayout parent, int max, int value, String label, int margin) {
+        ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(Math.max(1, max));
+        bar.setProgress(Math.min(max, Math.max(0, value)));
+        bar.setProgressTintList(ColorStateList.valueOf(ui.accent));
+        bar.setProgressBackgroundTintList(ColorStateList.valueOf(ui.raised));
+        bar.setContentDescription(label);
+        ui.add(parent, bar, margin);
     }
 
     private void addTicket(JSONObject order, boolean separate, Runnable select) {
@@ -572,6 +646,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         ui.add(ticket, price, 0);
         addStops(ticket, order);
         addMetrics(ticket, order);
+        addEconomics(ticket, order, screen == Screen.ASSISTANT);
         if (!order.optBoolean("eligible", true)) {
             String reason = array(order, "reasons").optString(0, "");
             if (!reason.isEmpty()) ui.add(ticket, ui.text(reason, 13, ui.muted, false), 5);
@@ -598,6 +673,17 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         addMetric(metrics, order.isNull("trip_duration_s") ? "—" : Math.max(1, Math.round(order.optDouble("trip_duration_s") / 60)) + " мин", "в пути");
         addMetric(metrics, order.isNull("trip_distance_m") ? "—" : kilometers(order.optDouble("trip_distance_m")), "маршрут");
         ui.add(host, metrics, 8);
+    }
+
+    private void addEconomics(LinearLayout host, JSONObject order, boolean detailed) {
+        JSONObject estimate = order.optJSONObject("estimate");
+        if (estimate == null) return;
+        LinearLayout block = panel(ui.raised);
+        ui.add(block, ui.text(money(estimate, "profit") + " после расходов · оценка", 14, ui.accentInk, true), 0);
+        ui.add(block, ui.text("С подачей · " + Math.max(1, Math.round(estimate.optDouble("duration_s") / 60)) + " мин", 12, ui.muted, false), 3);
+        ui.add(block, ui.text(money(order, "net_hour") + "/ч · " + money(order, "net_km") + "/км", 13, ui.text, true), 4);
+        if (detailed) ui.add(block, ui.text("Расходы · " + money(order, "estimated_cost"), 12, ui.muted, false), 4);
+        ui.add(host, block, 9);
     }
 
     private void addMetric(LinearLayout row, String value, String label) {
@@ -662,29 +748,43 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
 
     private void showAssistant() {
         JSONObject recommendation = state.optJSONObject("recommendation");
-        if (!reply.isEmpty()) {
-            LinearLayout answer = panel(ui.soft);
-            LinearLayout line = ui.row();
-            line.addView(ui.icon("wave", ui.text), new LinearLayout.LayoutParams(ui.dp(22), ui.dp(22)));
-            LinearLayout.LayoutParams words = new LinearLayout.LayoutParams(0, WRAP, 1);
-            words.leftMargin = ui.dp(10);
-            line.addView(ui.text(reply, 17, ui.text, true), words);
-            answer.addView(line);
-            ui.add(body, answer, 0);
-        }
-        if (recommendation == null) {
-            if (reply.isEmpty()) placeholder("Спросите о заказах", "Например, «Где больше заказов?»");
-        } else {
+        if (recommendation != null) {
             heading("Совет по заказу", reply.isEmpty() ? 0 : 15);
             addTicket(recommendation, false, () -> openOrder(recommendation));
-            String reason = array(recommendation, "reasons").optString(0, "");
-            if (!reason.isEmpty()) ui.add(body, ui.text(reason, 14, ui.muted, false), 4);
             LinearLayout actions = ui.row();
             addWeighted(actions, ui.button("Бери", true, () -> command("Бери", recommendation.optString("order_id"), null)), 0);
             addWeighted(actions, ui.button("Пропусти", false, () -> command("Пропусти", recommendation.optString("order_id"), null)), 8);
             ui.add(body, actions, 15);
             ui.add(body, ui.button("Своя цена", false, () -> openBid(recommendation)), 8);
         }
+        LinearLayout quick = ui.row();
+        addWeighted(quick, ui.button("Куда поехать", false, () -> command("Куда лучше поехать?", null, null)), 0);
+        addWeighted(quick, ui.button("До цели", false, () -> command("Сколько осталось до цели?", null, null)), 7);
+        ui.add(body, quick, 12);
+        LinearLayout analysis = ui.row();
+        addWeighted(analysis, ui.button("Сравнить заказы", false, () -> command("Сравни заказы", null, null)), 0);
+        addWeighted(analysis, ui.button("Разобрать смену", false, () -> command("Разбери смену", null, null)), 7);
+        ui.add(body, analysis, 7);
+        JSONArray history = array(state, "history");
+        boolean containsReply = false;
+        for (int i = Math.max(0, history.length() - 16); i < history.length(); i++) {
+            JSONObject item = history.optJSONObject(i);
+            if (item == null) continue;
+            String action = item.optString("action");
+            if (!"command".equals(action) && !"info".equals(action)) continue;
+            boolean driver = "driver".equals(item.optString("speaker"));
+            String message = item.optString("text");
+            if (!driver && reply.equals(message)) containsReply = true;
+            addMessage(driver ? "Вы" : "Помощник", message, driver);
+        }
+        if (!containsReply && !reply.isEmpty()) addMessage("Помощник", reply, false);
+    }
+
+    private void addMessage(String source, String message, boolean driver) {
+        LinearLayout bubble = panel(driver ? ui.soft : ui.surface);
+        ui.add(bubble, ui.text(source, 11, ui.muted, true), 0);
+        ui.add(bubble, ui.text(message, 15, ui.text, false), 3);
+        ui.add(body, bubble, 8);
     }
 
     private void showOrder() {
@@ -694,6 +794,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         ui.add(body, ui.text("Цена пассажира", 14, ui.muted, false), 5);
         addStops(body, order);
         ui.add(body, ui.text(tripText(order), 14, ui.muted, false), 9);
+        addEconomics(body, order, true);
         setupMap(true, order);
         JSONArray reasons = array(order, "reasons");
         if (reasons.length() > 0) ui.add(body, ui.text(reasons.optString(0), 14, ui.muted, false), 12);
@@ -775,23 +876,167 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         }
     }
 
+    private String analyticsDay() {
+        String now = state.optString("now");
+        return now.length() >= 10 ? now.substring(0, 10) : "";
+    }
+
+    private String analyticsKey() {
+        JSONObject shift = object(state, "shift");
+        return reportPeriod + "|" + shift.optString("dataset") + "|" + shift.optString("shift_id") + "|"
+                + analyticsDay() + "|" + object(state, "stats").optInt("completed") + "|"
+                + object(state, "cockpit").optInt("elapsed_s") / 60 + "|" + object(state, "profile").optDouble("cost_per_km");
+    }
+
+    private void fetchAnalytics(String key) {
+        String period = reportPeriod;
+        loadingReportKey = key;
+        request(client -> {
+            try { return client.analytics(period); }
+            catch (Exception problem) { return new JSONObject().put("error", message(problem, "Отчёт недоступен.")); }
+        }, result -> {
+            if (key.equals(loadingReportKey)) loadingReportKey = "";
+            if (screen != Screen.HISTORY || !key.equals(analyticsKey())) return;
+            analytics = result;
+            reportKey = key;
+            updateContent(true);
+        }, false);
+    }
+
     private void showHistory() {
-        JSONObject stat = object(state, "stats");
+        LinearLayout periods = ui.row();
+        String[] ids = {"day", "week", "month"}, labels = {"День", "7 дней", "30 дней"};
+        for (int i = 0; i < ids.length; i++) {
+            String id = ids[i];
+            TextView chip = ui.button(labels[i], id.equals(reportPeriod), () -> {
+                if (!id.equals(reportPeriod)) { reportPeriod = id; updateContent(true, false); }
+            });
+            chip.setSelected(id.equals(reportPeriod));
+            chip.setTextSize(13);
+            addWeighted(periods, chip, i == 0 ? 0 : 7);
+        }
+        ui.add(body, periods, 0);
+        String key = analyticsKey();
+        if (!key.equals(reportKey) || analytics == null) {
+            ui.add(body, ui.text("Собираем отчёт…", 15, ui.muted, false), 16);
+            if (!key.equals(loadingReportKey)) fetchAnalytics(key);
+        } else if (analytics.has("error")) {
+            ui.add(body, ui.text(analytics.optString("error"), 15, ui.danger, false), 16);
+            ui.add(body, ui.button("Повторить", false, () -> { reportKey = ""; updateContent(true); }), 8);
+        } else showReport(analytics);
+        ui.add(body, ui.button("Журнал команд", false, this::showCommandLog), 12);
+        ui.add(body, ui.button("Скачать log.csv", false, this::saveLog), 8);
+    }
+
+    private void showReport(JSONObject report) {
         LinearLayout totals = panel(ui.soft);
-        ui.add(totals, ui.text(money(stat, "earnings"), 38, ui.text, true), 0);
-        ui.add(totals, ui.text("Поездок " + stat.optInt("completed"), 15, ui.text, false), 5);
-        ui.add(body, totals, 0);
-        ui.add(body, ui.button("Скачать log.csv", false, this::saveLog), 12);
+        ui.add(totals, ui.text(report.optBoolean("demo") ? "DEMO · После расходов" : "После расходов", 13, ui.muted, true), 0);
+        ui.add(totals, ui.text(money(report, "profit"), 38, ui.text, true), 5);
+        String expense = report.isNull("cost") ? "Расходы неизвестны" : "Расходы " + money(report, "cost");
+        if (report.optInt("estimated_days") > 0) expense += " · часть по км";
+        ui.add(totals, ui.text(expense, 12, ui.muted, false), 5);
+        ui.add(body, totals, 10);
+        setting("Выручка", money(report, "earnings"), null);
+        setting("Выручка в час", report.optBoolean("available") && report.isNull("earnings_per_hour") ? "От 15 мин смены" : money(report, "earnings_per_hour"), null);
+        setting("Топливо · внесено", money(report, "fuel"), null);
+        setting("Расстояние · оценка", report.isNull("distance_m") ? "—" : kilometers(report.optDouble("distance_m")), null);
+        if (!report.optBoolean("available")) ui.add(body, ui.text("В этом наборе нет подтверждённых исходов заказов.", 14, ui.muted, false), 10);
+        JSONArray series = array(report, "series");
+        int high = 0;
+        for (int i = 0; i < series.length(); i++) high = Math.max(high, series.optJSONObject(i).optInt("earnings"));
+        if (high > 0 && !"day".equals(report.optString("period"))) {
+            LinearLayout chart = panel(ui.surface);
+            ui.add(chart, ui.text("Выручка по дням", 16, ui.text, true), 0);
+            for (int i = 0; i < series.length(); i++) {
+                JSONObject day = series.optJSONObject(i);
+                int value = day.optInt("earnings");
+                if (value == 0) continue;
+                String label = day.optString("day") + " · " + money(value);
+                ui.add(chart, ui.text(label, 12, ui.muted, false), 8);
+                progressBar(chart, high, value, label, 2);
+            }
+            ui.add(body, chart, 10);
+        }
+        setting("Расходы за " + report.optString("day"), report.isNull("today_expense") ? "Внести" : "Изменить", () -> editExpenses(report));
+        setting("История смен", Integer.toString(array(report, "shifts").length()), () -> showReportHistory(report, true));
+        setting("Завершённые заказы", Integer.toString(report.optInt("rides")), () -> showReportHistory(report, false));
+        LinearLayout advice = panel(ui.soft);
+        ui.add(advice, ui.text(report.optString("tip"), 14, ui.text, false), 0);
+        ui.add(advice, ui.button("Разобрать смену", false, () -> {
+            navigate(Screen.ASSISTANT);
+            command("Разбери смену", null, null);
+        }), 8);
+        ui.add(body, advice, 10);
+    }
+
+    private void showReportHistory(JSONObject report, boolean shifts) {
+        JSONArray entries = array(report, shifts ? "shifts" : "orders");
+        String[] lines = new String[entries.length()];
+        for (int i = 0; i < lines.length; i++) {
+            JSONObject item = entries.optJSONObject(i);
+            lines[i] = shifts ? "Смена № " + item.optString("shift_id") + "\n" + item.optString("shift_start") + " → " + time(item.optString("shift_end")) :
+                    "№ " + item.optString("order_id") + " · " + money(item, "earnings") + "\n" + item.optString("at");
+        }
+        AlertDialog.Builder popup = dialog().setTitle(shifts ? "История смен" : "Завершённые заказы").setPositiveButton("Закрыть", null);
+        popup.setMessage(lines.length > 0 ? String.join("\n\n", lines) : "За выбранный период записей нет.");
+        popup.show();
+    }
+
+    private void editExpenses(JSONObject report) {
+        LinearLayout fields = ui.column();
+        ui.pad(fields, 16);
+        JSONObject previous = object(report, "today_expense");
+        EditText fuel = expenseField(fields, "Топливо, ₽", previous.optString("fuel"));
+        EditText other = expenseField(fields, "Другие расходы, ₽", previous.optString("other"));
+        AlertDialog prompt = dialog().setTitle("Расходы за день").setView(fields)
+                .setNegativeButton("Отмена", null).setPositiveButton("Сохранить", null).create();
+        prompt.setOnShowListener(d -> prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (pending) return;
+            try {
+                JSONObject entry = new JSONObject().put("dataset", report.optString("dataset")).put("shift_id", report.optString("shift_id"))
+                        .put("day", report.optString("day")).put("fuel", expenseAmount(fuel)).put("other", expenseAmount(other));
+                String period = reportPeriod;
+                request(client -> client.expenses(period, entry), result -> {
+                    prompt.dismiss();
+                    reportKey = "";
+                    if (screen == Screen.HISTORY) updateContent(true);
+                }, true);
+            } catch (NumberFormatException | JSONException problem) { notifyError("Введите сумму от 0 до 100 000 ₽."); }
+        }));
+        prompt.show();
+    }
+
+    private EditText expenseField(LinearLayout layout, String label, String value) {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setHint(label);
+        input.setText(value);
+        ui.add(layout, ui.text(label, 13, ui.muted, false), 8);
+        ui.add(layout, input, 0);
+        return input;
+    }
+
+    private static Object expenseAmount(EditText input) {
+        String text = input.getText().toString().trim();
+        if (text.isEmpty()) return JSONObject.NULL;
+        int amount = Integer.parseInt(text);
+        if (amount < 0 || amount > 100000) throw new NumberFormatException();
+        return amount;
+    }
+
+    private void showCommandLog() {
         JSONArray history = array(state, "history");
-        if (history.length() == 0) placeholder("Событий пока нет", "");
-        for (int i = history.length() - 1; i >= 0; i--) {
+        StringBuilder text = new StringBuilder();
+        for (int i = history.length() - 1; i >= Math.max(0, history.length() - 20); i--) {
             JSONObject entry = history.optJSONObject(i);
             if (entry == null || entry.optString("text").isEmpty()) continue;
-            ui.separator(body, 12);
             String source = "driver".equals(entry.optString("speaker")) ? "Водитель" : "Помощник";
-            ui.add(body, ui.text(source + "  ·  " + time(entry.optString("ts")), 12, ui.muted, true), 9);
-            ui.add(body, ui.text(entry.optString("text"), 15, ui.text, false), 4);
+            if (text.length() > 0) text.append("\n\n");
+            text.append(source).append(" · ").append(time(entry.optString("ts"))).append("\n").append(entry.optString("text"));
         }
+        dialog().setTitle("Журнал команд").setMessage(text.length() > 0 ? text.toString() : "Команд пока нет.")
+                .setPositiveButton("Закрыть", null).show();
     }
 
     private void showSettings() {
@@ -802,6 +1047,8 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         setting("Голос и язык", "Русский", () -> navigate(Screen.VOICE));
         heading("Смена", 20);
         setting("Карта спроса", "", () -> { mapOrderId = null; navigate(Screen.MAP); });
+        int goal = object(state, "profile").optInt("earnings_goal");
+        setting("Цель выручки", goal > 0 ? money(goal) : "Не задана", () -> navigate(Screen.FILTERS));
         setting("Симулятор", "", () -> navigate(Screen.SHIFT));
         heading("Приложение", 20);
         String theme = preferences.getString("theme", "light");
@@ -811,6 +1058,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
 
     private void showFilters() {
         JSONObject profile = object(state, "profile");
+        EditText goal = field("Цель выручки за смену, ₽", profile.optString("earnings_goal", "3000"), InputType.TYPE_CLASS_NUMBER);
         EditText min = field("Минимальная цена, ₽", profile.isNull("min_fare") ? "" : profile.optString("min_fare"), InputType.TYPE_CLASS_NUMBER);
         EditText max = field("Максимальная подача, км", profile.isNull("max_pickup_km") ? "" : profile.optString("max_pickup_km"),
                 InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
@@ -825,6 +1073,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         ui.add(body, ui.button("Сохранить", true, () -> {
             try {
                 JSONObject patch = new JSONObject();
+                patch.put("earnings_goal", numeric(goal, 0));
                 patch.put("min_fare", numeric(min, 0));
                 patch.put("max_pickup_km", max.getText().toString().trim().isEmpty() ? JSONObject.NULL : numeric(max, 0));
                 patch.put("cost_per_km", numeric(cost, profile.optDouble("cost_per_km", 0)));

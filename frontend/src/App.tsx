@@ -4,6 +4,7 @@ import { api, post } from './api'
 import type { ModelConnection, Profile, Shift, Speech, State } from './api'
 import { DriverApp } from './DriverApp'
 import { InstallOptions, useAppearance } from './Appearance'
+import { AnalyticsPanel, ShiftBrief, ZoneCue } from './Cockpit'
 import { DriverMap } from './DriverMap'
 import { Icon } from './Icon'
 import type { IconName } from './Icon'
@@ -17,7 +18,7 @@ const pages = [
   { id: 'orders', label: 'Лента заказов', icon: 'list' },
   { id: 'demand', label: 'Аналитика спроса', icon: 'chart' },
   { id: 'assistant', label: 'Помощник', icon: 'mic' },
-  { id: 'history', label: 'История', icon: 'history' },
+  { id: 'history', label: 'Аналитика', icon: 'history' },
   { id: 'profile', label: 'Предпочтения', icon: 'settings' },
   { id: 'ai', label: 'Настройки ИИ', icon: 'bot' },
   { id: 'diagnostics', label: 'Диагностика', icon: 'activity' },
@@ -430,14 +431,20 @@ function App() {
         {feedback}
         {!state ? <div className="panel"><Empty icon="wheel" title={sessionError ? 'Нет связи с сервером' : 'Открываем смену…'} /></div> : <>
           <div className="shift-overview">
-          {(activePage === 'shift' || activePage === 'simulator') && <section className="shift-card" aria-label="Управление сменой">
+          {activePage === 'simulator' && <section className="shift-card" aria-label="Управление сменой">
             <div className="shift-card-inner"><div className="clock-block"><span>{'Время смены'}</span><strong className="numeric">{time(state.now)}</strong></div>
               <div className="shift-identity"><label htmlFor="shift-select">Смена</label><select id="shift-select" value={shiftKey(state.shift)} disabled={busy} onChange={changeShift}>{!shifts.some(shift => shiftKey(shift) === shiftKey(state.shift)) && <option value={shiftKey(state.shift)}>{state.shift.shift_id}</option>}{shifts.map(shift => <option key={shiftKey(shift)} value={shiftKey(shift)}>{shift.demo || shift.dataset === 'demo' ? 'Демо · ' : shift.dataset_name ? `${shift.dataset_name} · ` : ''}{shift.shift_id}</option>)}</select></div>
               <Playback state={state} busy={busy} onChange={changePlayback}/>
             </div><ShiftProgress state={state}/>
           </section>}
 
-          {activePage === 'shift' && <div className="stats-strip shift-stats" aria-label="Показатели смены"><Stat label="Выручка" value={money(state.stats.earnings)}/><Stat label="Поездки" value={state.stats.completed}/><Stat label="В ленте" value={state.orders.length}/><Stat label="Текущая зона" value={zoneName(state.zone)} /></div>}
+          {activePage === 'shift' && <div className="cockpit-summary">
+            <ShiftBrief state={state} busy={busy} onToggle={() => changePlayback(state.playing ? 'pause' : 'play')} onGoal={() => go('profile')}/>
+            <div className="cockpit-data">
+              <div className="stats-strip" aria-label="Показатели смены"><Stat label="Поездки" value={state.stats.completed}/><Stat label="В ленте" value={state.orders.length}/><Stat label="Текущая зона" value={zoneName(state.zone)}/></div>
+              <ZoneCue state={state} onOpen={() => go('demand')}/>
+            </div>
+          </div>}
           </div>
           {activePage === 'shift' && <>
             <div className="overview-grid">
@@ -451,8 +458,8 @@ function App() {
           {activePage === 'simulator' && <div className="page-columns"><Section title="Параметры смены"><dl className="diagnostics-list"><div><dt>Набор данных</dt><dd>{state.shift.dataset_name || state.shift.dataset}</dd></div><div><dt>Идентификатор</dt><dd>{state.shift.shift_id}</dd></div><div><dt>Водитель</dt><dd>{state.shift.driver_id}</dd></div><div><dt>Начало</dt><dd>{state.shift.shift_start}</dd></div><div><dt>Конец</dt><dd>{state.shift.shift_end}</dd></div></dl><DemoWalkthrough state={state}/></Section><Section title="Журнал смены" action={<ExportButton/>}><History history={state.history} compact/></Section></div>}
           {activePage === 'orders' && <div className="flow"><Section title="Доступные заказы" action={<span className="tag">{state.orders.length}</span>}><OrderTable orders={state.orders} current={order?.order_id} onSelect={selectOrder}/></Section><Section title="Смарт-уведомления" action={<span className="tag">{state.notifications.length}</span>}>{state.notifications.length ? <OrderTable orders={state.notifications} onSelect={selectOrder}/> : <Empty icon="bolt" title="Нет активных уведомлений"/>}</Section></div>}
           {activePage === 'demand' && <div className="flow"><DriverMap state={state} order={order}/><Section title="Зоны с наибольшим спросом"><DemandBars demand={state.demand} zone={state.zone}/></Section><Section title="Данные по зонам"><DemandTable demand={state.demand}/></Section></div>}
-          {activePage === 'history' && <Section title="Журнал взаимодействия"><History history={state.history}/></Section>}
-          {activePage === 'profile' && <Preferences key={JSON.stringify([state.profile.min_fare, state.profile.max_pickup_km, state.profile.cost_per_km, state.profile.excluded_zones])} profile={state.profile} onSave={saveProfile} busy={busy}/>}
+          {activePage === 'history' && <div className="report-page"><AnalyticsPanel state={state} ask={() => { go('assistant'); void sendCommand('Разбери смену') }}/><Section title="Журнал команд"><History history={state.history}/></Section></div>}
+          {activePage === 'profile' && profilePanel}
           {activePage === 'assistant' && <Assistant history={state.history} connection={model} busy={busy} onCommand={sendCommand} onSettings={() => go('ai')}/>}
           {activePage === 'ai' && voicePanel}
           {activePage === 'diagnostics' && <Diagnostics state={state} socket={socket}/>}
