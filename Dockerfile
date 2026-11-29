@@ -16,7 +16,10 @@ ENV PYTHONUNBUFFERED=1 DRIVE_DB_PATH=/data/drive.sqlite \
     ZIPFORMER_MODEL_PATH=/models/sherpa-onnx-small-zipformer-ru-2024-09-18
 WORKDIR /app
 COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt "sherpa-onnx==2.0.3" "numpy>=2.1,<3" \
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends espeak-ng \
+    && apt-get clean \
+    && pip install --no-cache-dir -r requirements.txt "sherpa-onnx==2.0.3" "numpy>=2.1,<3" \
     && useradd --system --uid 10001 copilot \
     && mkdir -p /data \
     && chown copilot /data

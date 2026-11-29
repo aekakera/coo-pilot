@@ -67,7 +67,7 @@ class DemoAccess:
         if ws:
             if not session or cross_site or address != "/api/ws":
                 return await send({"type": "websocket.close", "code": 1008})
-        elif address in ("/api/import", "/api/tts", "/docs", "/redoc", "/openapi.json"):
+        elif address in ("/api/import", "/docs", "/redoc", "/openapi.json"):
             return await JSONResponse({"detail": "Доступно на личном сервере."}, 403)(scope, receive, send)
         elif method == "POST":
             if cross_site:

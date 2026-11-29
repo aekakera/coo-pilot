@@ -149,7 +149,7 @@ function App() {
   const busyRef = useRef(false)
   const micRef = useRef(false)
   const preferences = state?.profile
-  const backendTts = state?.diagnostics.tts?.includes('piper') ?? false
+  const backendTts = !!state?.diagnostics.tts?.length
 
   const loadShifts = useCallback(async () => {
     const data = await api<{shifts: Shift[]}>('shifts')

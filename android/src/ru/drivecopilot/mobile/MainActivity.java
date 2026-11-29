@@ -110,6 +110,7 @@ public final class MainActivity extends Activity {
         WebSettings prefs = browser.getSettings();
         prefs.setJavaScriptEnabled(true);
         prefs.setDomStorageEnabled(true);
+        prefs.setMediaPlaybackRequiresUserGesture(false);
         prefs.setGeolocationEnabled(true);
         prefs.setAllowFileAccess(false);
         prefs.setAllowContentAccess(false);

@@ -245,12 +245,18 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
         return {"text": result}
 
     @app.post("/api/tts")
-    async def synthesize(body: Synthesis):
+    async def synthesize(body: Synthesis, request: Request, response: Response):
+        if demo_only:
+            with lock:
+                replay = replay_for(request, response)
+                replay.tick()
+                if not any(item["text"] == body.text for item in replay.pending.values()):
+                    raise HTTPException(404, "Ответ завершён или недоступен в этой смене.")
         try:
             wav = await ai.synthesize(body.text, body.lang)
         except ai.VoiceError as exc:
             raise HTTPException(exc.status_code, str(exc)) from exc
-        return Response(wav, media_type="audio/wav")
+        return Response(wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
     def websocket_projection(key):
         with lock:

@@ -1,6 +1,6 @@
 param(
     [string]$Sdk = $env:ANDROID_HOME,
-    [string]$Server = '',
+    [string]$Server = 'https://drive-copilot.onrender.com',
     [string]$Platform = 'android-37.0',
     [string]$BuildTools = '36.0.0'
 )

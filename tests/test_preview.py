@@ -1,5 +1,6 @@
 from fastapi.testclient import TestClient
 
+from backend.drive_copilot import ai
 from backend.drive_copilot.main import create_app
 from backend.drive_copilot.preview import DemoAccess
 
@@ -31,3 +32,25 @@ def test_protected_preview_still_requires_code(tmp_path):
         assert client.get("/api/state").status_code == 401
         assert client.post("/access", data={"code": "protected-demo-test"}, follow_redirects=False).status_code == 303
         assert client.get("/api/state").status_code == 200
+
+
+def test_public_preview_only_speaks_a_pending_reply_from_its_session(tmp_path, monkeypatch):
+    async def synthesize(text, lang="ru"):
+        assert lang == "ru"
+        return b"test-audio"
+
+    monkeypatch.setattr(ai, "synthesize", synthesize)
+    address = "https://demo.test"
+    preview = DemoAccess(create_app(tmp_path / "test.sqlite", demo_only=True), code=None)
+    with TestClient(preview, base_url=address) as driver:
+        driver.get("/api/state")
+        assert driver.post("/api/tts", json={"text": "Произвольный текст"}).status_code == 404
+        command = driver.post("/api/command", json={"text": "Где больше заказов?"}).json()
+        assert command["speech"]
+        phrase = {"text": command["text"]}
+        reply = driver.post("/api/tts", json=phrase)
+        assert reply.status_code == 200
+        assert reply.headers["content-type"] == "audio/wav"
+        visitor = TestClient(preview, base_url=address)
+        visitor.get("/api/state")
+        assert visitor.post("/api/tts", json=phrase).status_code == 404

@@ -7,6 +7,8 @@ import json
 import logging
 import os
 import re
+import shutil
+import subprocess
 import threading
 import wave
 from functools import lru_cache
@@ -97,6 +99,8 @@ def provider_status() -> dict:
     tts = []
     if os.getenv('PIPER_MODEL_PATH') and _installed('piper') and Path(os.environ['PIPER_MODEL_PATH']).is_file():
         tts.append('piper')
+    if shutil.which('espeak-ng'):
+        tts.append('espeak')
     return {
         'llm': [name for name, *_ in _llm_providers()],
         'stt': stt,
@@ -366,16 +370,32 @@ def _render_wav(text: str, model_path: str) -> bytes:
         return output.getvalue()
 
 
+def _espeak_wav(text: str) -> bytes:
+    audio = subprocess.run(
+        ['espeak-ng', '-v', 'ru', '-s', '165', '-b', '1', '--stdin', '--stdout'],
+        input=text.encode('utf-8'), capture_output=True, check=True, timeout=5,
+    ).stdout
+    # The CLI writes the WAV to a pipe. Rewrite its lengths for browser decoders.
+    with wave.open(io.BytesIO(audio), 'rb') as source, io.BytesIO() as fixed:
+        with wave.open(fixed, 'wb') as target:
+            target.setparams(source.getparams())
+            target.writeframes(source.readframes(source.getnframes()))
+        return fixed.getvalue()
+
+
 async def synthesize(text: str, lang: str = 'ru') -> bytes:
     text = text.strip()
     if not text or len(text) > 180 or lang != 'ru':
         raise VoiceError('Укажите язык и фразу длиной до 180 символов.', 400)
-    if 'piper' not in provider_status()['tts']:
+    providers = provider_status()['tts']
+    if not providers:
         raise VoiceError('Серверное озвучивание для выбранного языка не настроено.', 503)
     try:
-        return await asyncio.to_thread(_render_wav, text, os.environ['PIPER_MODEL_PATH'])
-    except (ValueError, OSError, RuntimeError, ImportError) as error:
-        LOGGER.info('Piper unavailable (%s)', type(error).__name__)
+        if 'piper' in providers:
+            return await asyncio.to_thread(_render_wav, text, os.environ['PIPER_MODEL_PATH'])
+        return await asyncio.to_thread(_espeak_wav, text)
+    except (ValueError, OSError, RuntimeError, ImportError, subprocess.SubprocessError, wave.Error) as error:
+        LOGGER.info('Speech synthesis unavailable (%s)', type(error).__name__)
         raise VoiceError('Провайдер озвучивания временно недоступен.', 502) from error
 
 
