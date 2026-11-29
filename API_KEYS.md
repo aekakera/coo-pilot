@@ -1,13 +1,13 @@
-# API и ключи DRIVE COPILOT
+# Модели и ключи
 
-Для локального симулятора, расчёта рекомендаций и текстовых команд аккаунты и API-ключи не нужны. Облачные функции включаются ключами из серверного `.env`. Скопируйте `.env.example` в `.env`, впишите значения и перезапустите backend. Используйте аккаунты на бесплатных тарифах. Условия сверены 28 ноября 2026 года. [Инструкция запуска](SETUP_GUIDE.md) · [Сравнение технологий](research/technology.md)
+Симулятор и стандартные команды работают без аккаунта и API-ключей. Для облачного провайдера скопируйте `.env.example` в `.env`, добавьте ключ и перезапустите сервер. Ниже приведены условия бесплатных тарифов на 28 ноября 2026 года. [Запуск проекта](SETUP_GUIDE.md) · [Сравнение моделей](research/technology.md)
 
 ## GroqCloud
 
-Один ключ подключает облачную LLM для сложных запросов и распознавание русской речи. В проекте используются `GROQ_API_KEY`, `GROQ_LLM_MODEL=openai/gpt-oss-20b` и `GROQ_STT_MODEL=whisper-large-v3-turbo`.
+`GROQ_API_KEY` подключает обработку сложных команд и распознавание речи. Модели по умолчанию: `GROQ_LLM_MODEL=openai/gpt-oss-20b` и `GROQ_STT_MODEL=whisper-large-v3-turbo`.
 
-1. Откройте GroqCloud, войдите или создайте аккаунт. [Вход и регистрация](https://console.groq.com/login)
-2. Выберите проект в организации на тарифе **Free** и создайте отдельный ключ для демонстрации. Скопируйте его в `GROQ_API_KEY` в `.env`. [Ключи](https://console.groq.com/keys) · [Как устроены проекты](https://console.groq.com/docs/projects)
+1. Войдите в GroqCloud или зарегистрируйтесь. [Консоль](https://console.groq.com/login)
+2. Выберите проект на тарифе Free. Создайте ключ и сохраните его в `GROQ_API_KEY`. [Ключи](https://console.groq.com/keys) · [Проекты](https://console.groq.com/docs/projects)
 3. Сверьте доступные модели и лимиты своего аккаунта. [Лимиты в консоли](https://console.groq.com/settings/limits) · [Модели](https://console.groq.com/docs/models)
 
 | Модель | Запросы | Дополнительные лимиты Free |
@@ -15,9 +15,9 @@
 | `openai/gpt-oss-20b` | 30 в минуту, 1 000 в сутки | 8 000 токенов в минуту, 200 000 в сутки |
 | `whisper-large-v3-turbo` | 20 в минуту, 2 000 в сутки | 7 200 секунд аудио в час, 28 800 в сутки |
 
-Карту на Free добавлять не требуется. Превышение квоты возвращает HTTP `429`. При ручном переходе на Developer требуется платёжный метод, а вызовы начинают тарифицироваться. HTTP-запросы приложения с ключом платной организации используют условия этой организации. Доступ из сети площадки в Якутске предстоит проверить. [Лимиты](https://console.groq.com/docs/rate-limits) · [Оплата](https://console.groq.com/docs/billing-faqs) · [Условия GroqCloud](https://console.groq.com/docs/legal/services-agreement)
+Free работает без карты. После исчерпания квоты API возвращает `429`. Тариф Developer требует указать способ оплаты и тарифицирует вызовы. Доступ из сети площадки в Якутске предстоит проверить. [Лимиты](https://console.groq.com/docs/rate-limits) · [Оплата](https://console.groq.com/docs/billing-faqs) · [Условия GroqCloud](https://console.groq.com/docs/legal/services-agreement)
 
-Проверка ключа в текущей сессии PowerShell, где переменная `GROQ_API_KEY` уже задана. Команда перечисляет модели и расходует только запрос к каталогу.
+Задайте `GROQ_API_KEY` в текущей сессии PowerShell и проверьте доступ к каталогу моделей.
 
 ```powershell
 $groqHeaders = @{ Authorization = "Bearer $env:GROQ_API_KEY" }
@@ -30,13 +30,13 @@ $groqHeaders = @{ Authorization = "Bearer $env:GROQ_API_KEY" }
 
 ## OpenRouter
 
-Дополнительный провайдер LLM. Установите `OPENROUTER_API_KEY` и оставьте `OPENROUTER_MODEL=openrouter/free`. Бесплатный маршрутизатор подбирает доступную модель с нужными возможностями, поэтому модель, скорость и качество русского ответа могут меняться между запросами. [Free Models Router](https://openrouter.ai/openrouter/free)
+Чтобы подключить OpenRouter, задайте `OPENROUTER_API_KEY` и оставьте `OPENROUTER_MODEL=openrouter/free`. Маршрутизатор подбирает доступную модель для каждого запроса, поэтому скорость и качество ответов на русском могут меняться. [Free Models Router](https://openrouter.ai/openrouter/free)
 
 1. Создайте аккаунт на тарифе Free. [Регистрация](https://openrouter.ai/sign-up) · [Тарифы](https://openrouter.ai/pricing)
 2. В настройках ключей нажмите **Create API Key** и добавьте токен в `OPENROUTER_API_KEY` в `.env`. [Ключи](https://openrouter.ai/settings/keys) · [Быстрый старт](https://openrouter.ai/docs/quickstart)
 3. Для выделенного теста OpenRouter оставьте незаполненными `GROQ_API_KEY` и `OLLAMA_MODEL`, перезапустите backend и повторите проверку составной команды с двумя фильтрами.
 
-Free даёт 20 запросов в минуту и 50 в сутки без покупки кредитов. Карта не нужна. Вызовы с `openrouter/free` стоят $0. Платные модели, пополнение баланса и автопополнение меняют условия оплаты. При исчерпании квоты возможен `429`, в том числе от поставщика модели. Доступность зависит от страны и правил конкретного поставщика. Подключение из сети площадки не проверено. [Лимиты](https://openrouter.ai/docs/api_reference/limits) · [Оплата](https://openrouter.ai/pricing) · [Региональные ограничения](https://openrouter.ai/terms/)
+Без карты и кредитов доступны 20 запросов в минуту и 50 в сутки. При исчерпании квоты OpenRouter или поставщик модели может вернуть `429`. Доступ зависит от региона и поставщика. Подключение из сети площадки предстоит проверить. [Лимиты](https://openrouter.ai/docs/api_reference/limits) · [Оплата](https://openrouter.ai/pricing) · [Региональные ограничения](https://openrouter.ai/terms/)
 
 Проверка ключа без генерации, когда `OPENROUTER_API_KEY` задан в текущей сессии PowerShell.
 

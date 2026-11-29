@@ -136,7 +136,6 @@ function App() {
   const [error, setError] = useState('')
   const [command, setCommand] = useState('')
   const [lastResponse, setLastResponse] = useState('')
-  const [lastSource, setLastSource] = useState<CommandResult['source']>()
   const [model, setModel] = useState<ModelConnection | null>(null)
   const [voiceState, setVoiceState] = useState<VoiceStatus>('idle')
   const [speechCaption, setSpeechCaption] = useState<SpeechCaption | null>(null)
@@ -239,14 +238,12 @@ function App() {
     const execute = async () => {
       const result = await post<CommandResult>('command', { text: trimmed, order_id, real_ts })
       setLastResponse(result.text)
-      setLastSource(result.source)
       if (result.speech) outputSpeech(result.speech)
       if (socket !== 'live') setState(await api<State>('state'))
     }
     if (!real_ts) return run(execute)
     setSpeechCaption({ kind: 'recognized', text: trimmed })
     setLastResponse('')
-    setLastSource(undefined)
     setError('')
     return execute().catch(problem => setError(messageOf(problem)))
   }, [outputSpeech, run, setState, socket])
@@ -394,7 +391,7 @@ function App() {
     return <><DriverApp state={state} busy={busy} sound={sound} toggleSound={toggleSound}
       togglePlayback={() => changePlayback(state.playing ? 'pause' : 'play')} command={sendCommand}
       mic={micActive} toggleMic={() => void toggleMic()} voiceLabel={voicePrompt} reply={lastResponse}
-      responseSource={lastSource} feedback={feedback} filters={profilePanel} voice={voicePanel}
+      feedback={feedback} filters={profilePanel} voice={voicePanel}
       simulation={<div className="mobile-sim"><p>{state.shift.dataset_name} · {time(state.now)}</p><label>Смена<select value={shiftKey(state.shift)} onChange={changeShift} disabled={busy}>{shifts.map(s => <option key={shiftKey(s)} value={shiftKey(s)}>{s.dataset_name || s.dataset} · {s.shift_id}</option>)}</select></label><Playback state={state} busy={busy} onChange={changePlayback}/><ShiftProgress state={state}/></div>}/>{captions}</>
   }
   return <div className={`app-shell ${driverMode ? 'driver-mode' : ''}`}>
@@ -431,7 +428,7 @@ function App() {
             </div>
           </>}
 
-          {activePage === 'simulator' && <div className="page-columns"><Section title="Параметры смены"><dl className="diagnostics-list"><div><dt>Набор данных</dt><dd>{state.shift.dataset_name || state.shift.dataset}</dd></div><div><dt>Идентификатор</dt><dd>{state.shift.shift_id}</dd></div><div><dt>Водитель</dt><dd>{state.shift.driver_id}</dd></div><div><dt>Начало</dt><dd>{state.shift.shift_start}</dd></div><div><dt>Конец</dt><dd>{state.shift.shift_end}</dd></div></dl></Section><Section title="Журнал оценки" action={<ExportButton/>}><p className="diagnostic-note">CSV содержит реплики с фактическими отметками речи в формате организаторов.</p><History history={state.history} compact/></Section></div>}
+          {activePage === 'simulator' && <div className="page-columns"><Section title="Параметры смены"><dl className="diagnostics-list"><div><dt>Набор данных</dt><dd>{state.shift.dataset_name || state.shift.dataset}</dd></div><div><dt>Идентификатор</dt><dd>{state.shift.shift_id}</dd></div><div><dt>Водитель</dt><dd>{state.shift.driver_id}</dd></div><div><dt>Начало</dt><dd>{state.shift.shift_start}</dd></div><div><dt>Конец</dt><dd>{state.shift.shift_end}</dd></div></dl></Section><Section title="Журнал смены" action={<ExportButton/>}><History history={state.history} compact/></Section></div>}
           {activePage === 'orders' && <div className="flow"><Section title="Доступные заказы" action={<span className="tag">{state.orders.length}</span>}><OrderTable orders={state.orders} current={order?.order_id} onSelect={selectOrder}/></Section><Section title="Смарт-уведомления" action={<span className="tag">{state.notifications.length}</span>}>{state.notifications.length ? <OrderTable orders={state.notifications} onSelect={selectOrder}/> : <Empty icon="bolt" title="Нет активных уведомлений"/>}</Section></div>}
           {activePage === 'demand' && <div className="flow"><DriverMap state={state} order={order}/><Section title="Зоны с наибольшим спросом"><DemandBars demand={state.demand} zone={state.zone}/></Section><Section title="Данные по зонам"><DemandTable demand={state.demand}/></Section></div>}
           {activePage === 'history' && <Section title="Журнал взаимодействия"><History history={state.history}/></Section>}

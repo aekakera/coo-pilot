@@ -12,3 +12,4 @@ frontend/dist
 data/*
 !data/demo/
 !data/demo/**
+data_case/

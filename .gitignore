@@ -16,3 +16,4 @@ frontend/dist/
 *.zip
 *.csv
 !data/demo/*.csv
+/data_case/
