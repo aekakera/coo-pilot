@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from starlette.requests import HTTPConnection, Request
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from .main import create_app
@@ -98,4 +99,4 @@ class DemoAccess:
 
 
 def create_preview():
-    return DemoAccess(create_app(demo_only=True), os.environ["DRIVE_DEMO_CODE"])
+    return DemoAccess(GZipMiddleware(create_app(demo_only=True), minimum_size=1024), os.environ["DRIVE_DEMO_CODE"])
