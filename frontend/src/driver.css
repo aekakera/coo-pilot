@@ -156,12 +156,11 @@
 .model-status strong { margin-right: 8px; color: var(--ink) }
 .model-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted) }
 .model-dot.ready { background: var(--accent-ink) }
-.assistant-header, .assistant-thread, .assistant-prompts { padding: 12px 18px }
+.assistant-header, .assistant-thread { padding: 12px 18px }
 .assistant-thread { display: grid; gap: 9px }
 .message { max-width: 80%; padding: 9px 13px; background: var(--raised); border-radius: 12px }
 .driver-message { justify-self: end; background: var(--soft-green) }
 .message > span { font-size: 11px; color: var(--muted) }
-.assistant-prompts { display: flex; flex-wrap: wrap; gap: 8px }
 .driver-app .map-compact .leaflet-control-zoom { display: none }
 .driver-app.view-bid .driver-header h1 { text-align: center; margin-right: 44px }
 @media (min-width: 741px) {

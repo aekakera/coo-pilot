@@ -616,7 +616,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
                     + "|" + object(state, "stats").optDouble("earnings", 0)
                     + "|" + object(state, "cockpit").optInt("goal") + "|" + object(object(state, "cockpit"), "zone")
                     + "|" + object(state, "recommendation").optString("order_id");
-            case ASSISTANT: return screen + "|" + object(state, "recommendation") + "|" + array(state, "history") + "|" + reply;
+            case ASSISTANT: return screen + "|" + array(state, "history") + "|" + reply;
             case MAP: return screen + "|" + array(state, "demand").toString() + mapOrder() + "|" + state.optString("zone");
             case ORDER: return screen + "|" + orderId + "|" + selected;
             case BID: return screen + "|" + orderId + "|" + (selected == null ? "gone" : selected.optString("decision"));
@@ -1113,45 +1113,11 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             symbol.setBackground(ui.shape(ui.soft, 19, false));
             symbol.addView(ui.icon("wave", ui.accentInk), new LinearLayout.LayoutParams(ui.dp(27), ui.dp(27)));
             intro.addView(symbol, new LinearLayout.LayoutParams(ui.dp(55), ui.dp(55)));
-            TextView question = ui.text("Чем помочь со сменой?", 25, ui.text, true);
+            TextView question = ui.text("Чем помочь?", 25, ui.text, true);
             question.setGravity(Gravity.CENTER);
             ui.add(intro, question, 11);
             ui.add(body, intro, 18);
         }
-        JSONObject recommendation = state.optJSONObject("recommendation");
-        if (recommendation != null) {
-            LinearLayout card = ui.row();
-            ui.pad(card, 11);
-            LinearLayout mark = ui.row();
-            mark.setGravity(Gravity.CENTER);
-            mark.setBackground(ui.shape(ui.soft, 14, false));
-            mark.addView(ui.icon("car", ui.accentInk), new LinearLayout.LayoutParams(ui.dp(21), ui.dp(21)));
-            card.addView(mark, new LinearLayout.LayoutParams(ui.dp(43), ui.dp(43)));
-            LinearLayout copy = ui.column();
-            copy.setPadding(ui.dp(10), 0, ui.dp(8), 0);
-            ui.add(copy, ui.text("Совет по заказу", 14, ui.text, true), 0);
-            ui.add(copy, ui.text(zone(recommendation.optString("from_zone")) + " → " + zone(recommendation.optString("to_zone")), 13, ui.muted, false), 4);
-            if (!recommendation.isNull("pickup_m")) {
-                ui.add(copy, ui.text(kilometers(recommendation.optDouble("pickup_m")) + " до подачи", 12, ui.muted, false), 3);
-            }
-            card.addView(copy, new LinearLayout.LayoutParams(0, WRAP, 1));
-            card.addView(ui.text(money(recommendation, "price"), 21, ui.accentInk, true));
-            ui.tappable(card, ui.surface, 22, true, () -> openOrder(recommendation));
-            ui.add(body, card, 15);
-            LinearLayout actions = ui.row();
-            addWeighted(actions, ui.button("Бери", true, () -> command("Бери", recommendation.optString("order_id"), null)), 0);
-            addWeighted(actions, ui.button("Пропусти", false, () -> command("Пропусти", recommendation.optString("order_id"), null)), 8);
-            ui.add(body, actions, 7);
-            ui.add(body, ui.button("Своя цена", false, () -> openBid(recommendation)), 8);
-        }
-        LinearLayout quick = ui.row();
-        addWeighted(quick, ui.button("Куда поехать", false, () -> command("Куда лучше поехать?", null, null)), 0);
-        addWeighted(quick, ui.button("До цели", false, () -> command("Сколько осталось до цели?", null, null)), 7);
-        ui.add(body, quick, 12);
-        LinearLayout analysis = ui.row();
-        addWeighted(analysis, ui.button("Сравнить заказы", false, () -> command("Сравни заказы", null, null)), 0);
-        addWeighted(analysis, ui.button("Разобрать смену", false, () -> command("Разбери смену", null, null)), 7);
-        ui.add(body, analysis, 7);
         boolean containsReply = false;
         for (int i = Math.max(0, history.length() - 16); i < history.length(); i++) {
             JSONObject item = history.optJSONObject(i);
@@ -1586,18 +1552,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         ui.add(body, ui.button("Начать заново", false, () -> playback("restart", 1)), 8);
         setting("Скорость", state.optDouble("speed", 1) + "×", this::speedDialog);
         setting("Выбрать смену", "", this::shiftDialog);
-        if (shift.optBoolean("demo") && "102".equals(shift.optString("shift_id")))
-            setting("Как проверить демосмену", "", this::showDemoHelp);
         if (!object(state, "diagnostics").optBoolean("demo_only", true)) setting("Импортировать ZIP", "", this::pickArchive);
-    }
-
-    private void showDemoHelp() {
-        dialog().setTitle("Как проверить демосмену")
-                .setMessage("1. Пока смена на паузе, откройте уведомление и карту заказа за 540 ₽.\n\n"
-                        + "2. Включите микрофон. Спросите «Где больше заказов?», затем скажите «Бери». Проверьте субтитры и звук.\n\n"
-                        + "3. В ленте откройте заказ за 340 ₽ и предложите свою цену. Задайте фильтр «от 400 рублей и до 3 км».\n\n"
-                        + "4. Запустите смену. В «Итогах» проверьте завершённую поездку и скачайте log.csv.")
-                .setPositiveButton("Закрыть", null).show();
     }
 
     private String shiftTime() {

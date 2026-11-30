@@ -6,7 +6,7 @@ import type { IconName } from './Icon'
 import { duration, Empty, History, km, money, number, time, zoneName } from './Panels'
 import { DriverMap } from './DriverMap'
 import { InstallOptions } from './Appearance'
-import { AnalyticsPanel, ChatThread, driverPrompts, OrderEconomics, ShiftBrief, ZoneCue } from './Cockpit'
+import { AnalyticsPanel, ChatThread, OrderEconomics, ShiftBrief, ZoneCue } from './Cockpit'
 import './driver.css'
 
 type Screen = 'live' | 'my-orders' | 'profile' | 'orders' | 'assistant' | 'history' | 'settings' | 'records' | 'offer' | 'bid' | 'notifications' | 'map' | 'filters' | 'voice' | 'simulation'
@@ -19,7 +19,6 @@ const titles: Record<Screen, string> = {
 const tabs = [
   ['live', 'Эфир', 'car'], ['my-orders', 'Заказы', 'history'], ['profile', 'Профиль', 'user'],
 ] as const
-const promptIcons = ['route', 'navigation', 'chart', 'flag'] as const
 const profileFields = [
   ['name', 'Имя и фамилия', 'Введите имя'],
   ['phone', 'Телефон', '+7 000 000-00-00'],
@@ -105,7 +104,7 @@ interface Props {
   state: State; busy: boolean; sound: boolean; toggleSound: () => void; togglePlayback: () => void;
   command: (text: string, id?: string) => void; mic: boolean; toggleMic: () => void; voiceLabel: string;
   reply: string; feedback: ReactNode; filters: ReactNode; voice: ReactNode; simulation: ReactNode;
-  appearance: ReactNode; showDashboard: boolean;
+  appearance: ReactNode; showDashboard: boolean; captions: ReactNode;
 }
 
 export function DriverApp(p: Props) {
@@ -197,10 +196,7 @@ export function DriverApp(p: Props) {
       {screen === 'notifications' && (state.notifications.length ? showTickets(state.notifications) : <Empty icon="bell" title="Уведомлений пока нет"/>)}
       {screen === 'map' && <DriverMap state={state}/>}
       {screen === 'assistant' && <div className="driver-assistant">
-        {!hasConversation && <div className="assistant-intro"><span className="assistant-symbol"><Icon name="wave" size={28}/></span><h2>Чем помочь со сменой?</h2></div>}
-        {best && <button className="assistant-pick" aria-label={'Детали рекомендованного заказа ' + best.order_id} onClick={() => openOrder(best,'offer')}>
-          <span className="assistant-pick-icon"><Icon name="car" size={21}/></span><span className="assistant-pick-copy"><strong>Совет по заказу</strong><span>{zoneName(best.from_zone)} <Icon name="arrow" size={13}/> {zoneName(best.to_zone)}</span>{best.pickup_m != null && <small>{pickupDistance(best)} до подачи</small>}</span><span className="assistant-pick-fare"><strong>{money(best.price)}</strong><Icon name="forward" size={16}/></span>
-        </button>}
+        {!hasConversation && <div className="assistant-intro"><span className="assistant-symbol"><Icon name="wave" size={28}/></span><h2>Чем помочь?</h2></div>}
         <ChatThread history={state.history}/>
         {p.reply && !state.history.some(item => item.speaker === 'assistant' && item.text === p.reply) && <div className="driver-answer" role="status">{p.reply}</div>}
         <div ref={conversationEnd}/>
@@ -221,16 +217,14 @@ export function DriverApp(p: Props) {
       {p.reply && ['orders','bid','offer'].includes(screen) && <div className="driver-answer" role="status">{p.reply}</div>}
     </main>
     {screen === 'assistant' && <div className="assistant-dock">
-      <div className="quick-commands" aria-label="Быстрые команды">
-        {driverPrompts.map(([label, command], index) => <button key={label} disabled={p.busy} onClick={() => p.command(command)}><Icon name={promptIcons[index] ?? 'chat'} size={16}/>{label}</button>)}
-        {best && <><button disabled={p.busy} onClick={() => p.command('Бери', best.order_id)}>Принять {money(best.price)}</button><button disabled={p.busy} onClick={() => p.command('Пропусти', best.order_id)}>Пропустить</button><button onClick={() => openOrder(best,'bid')}>Своя ставка</button></>}
-      </div>
+      {p.captions}
       <form className="assistant-compose" onSubmit={e => { e.preventDefault(); if (text.trim() && !p.busy) { p.command(text); setText('') } }}>
         <button type="button" className="assistant-mic" aria-label={p.mic ? 'Выключить микрофон' : 'Включить микрофон'} aria-pressed={p.mic} title={p.voiceLabel} onClick={p.toggleMic}><Icon name={p.mic ? 'wave' : 'mic'} size={22}/></button>
         <input aria-label="Команда" placeholder={p.mic ? p.voiceLabel : 'Задайте вопрос'} value={text} maxLength={240} onChange={e => setText(e.target.value)} enterKeyHint="send"/>
         <button className="assistant-send" aria-label="Отправить команду" disabled={p.busy || !text.trim()}><Icon name="up" size={20}/></button>
       </form>
     </div>}
+    {screen !== 'assistant' && p.captions}
     {homeTab && <button className="copilot-voice" aria-label="Открыть помощника" onClick={() => go('assistant')}><Icon name="wave" size={23}/></button>}
     <nav className="driver-tabbar" aria-label="Основная навигация" style={tabStyle}><span className="driver-tab-indicator" aria-hidden="true"/>{tabs.map(([key,label,icon], index) => <button key={key} aria-current={activeTab === index ? 'page' : undefined} onClick={() => go(key)}><span><Icon name={icon} size={22}/></span>{label}</button>)}</nav>
   </div>

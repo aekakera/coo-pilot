@@ -137,18 +137,11 @@ export function ModelStatus({ connection }: { connection: ModelConnection | null
   </div>
 }
 
-export function Assistant({ history, connection, busy, onCommand, onSettings }: {
-  history: HistoryItem[]; connection: ModelConnection | null; busy: boolean;
-  onCommand: Command; onSettings: () => void;
+export function Assistant({ history, connection, onSettings }: {
+  history: HistoryItem[]; connection: ModelConnection | null; onSettings: () => void;
 }) {
   const messages = history.slice(-24)
-  const prompts = [
-    ['Сравнить заказы', 'Сравни заказы'],
-    ['Куда поехать', 'Куда лучше поехать?'],
-    ['Разобрать смену', 'Разбери смену'],
-    ['До цели', 'Сколько осталось до цели?'],
-  ]
-  return <Section title="Разговор о смене" className="assistant-panel" action={<button className="icon-button frame" onClick={onSettings} aria-label="Настройки ИИ"><Icon name="settings" size={18}/></button>}>
+  return <Section title="Drivee AI" className="assistant-panel" action={<button className="icon-button frame" onClick={onSettings} aria-label="Настройки ИИ"><Icon name="settings" size={18}/></button>}>
     <div className="assistant-header"><ModelStatus connection={connection}/></div>
     <div className="assistant-thread">
       {!messages.length && <p className="assistant-intro">Задайте вопрос или скажите, что сделать в смене.</p>}
@@ -156,9 +149,6 @@ export function Assistant({ history, connection, busy, onCommand, onSettings }: 
         <span>{activityName(item.speaker)}</span><p>{item.text}</p>
       </div>)}
     </div>
-    <div className="assistant-prompts" aria-label="Примеры команд">{prompts.map(([label, text]) => (
-      <button key={label} type="button" className="button secondary" disabled={busy} onClick={() => onCommand(text)}>{label}<Icon name="arrow" size={15}/></button>
-    ))}</div>
   </Section>
 }
 

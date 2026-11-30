@@ -170,7 +170,7 @@ final class OfflineDriveApi extends DriveApi {
         connection.setInstanceFollowRedirects(false);
         connection.setConnectTimeout(5000);
         connection.setReadTimeout(6000);
-        connection.setRequestProperty("User-Agent", "DriveCopilot-Android/4.3");
+        connection.setRequestProperty("User-Agent", "DriveCopilot-Android/4.4");
         try {
             if (connection.getResponseCode() != 200) throw new IOException("Не удалось загрузить карту 2ГИС.");
             try (InputStream input = connection.getInputStream(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
