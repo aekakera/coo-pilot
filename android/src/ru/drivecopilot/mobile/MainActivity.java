@@ -1,6 +1,7 @@
 package ru.drivecopilot.mobile;
 
 import android.Manifest;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
@@ -9,9 +10,12 @@ import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -22,10 +26,13 @@ import android.text.Editable;
 import android.text.TextWatcher;
 import android.text.InputFilter;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -47,11 +54,12 @@ import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity implements DriverVoice.Listener {
     private static final int MIC_PERMISSION = 10, GPS_PERMISSION = 11, SAVE_LOG = 12, PICK_ARCHIVE = 13;
+    private static final int WAKE_PERMISSION = 14;
     private static final int MATCH = DriverUi.MATCH, WRAP = DriverUi.WRAP;
     private static final Locale RU = new Locale("ru", "RU");
     private static final JSONObject EMPTY = new JSONObject();
 
-    private enum Screen { ORDERS, MAP, ASSISTANT, HISTORY, SETTINGS, ORDER, BID, ALERTS, FILTERS, VOICE, SHIFT }
+    private enum Screen { LIVE, MY_ORDERS, PROFILE, ORDERS, MAP, ASSISTANT, HISTORY, SETTINGS, RECORDS, ORDER, BID, ALERTS, FILTERS, VOICE, SHIFT }
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private final Runnable pollTask = this::refresh;
@@ -71,13 +79,17 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     private JSONObject state;
     private JSONObject analytics;
     private String reportPeriod = "day", reportKey = "", loadingReportKey = "";
-    private Screen screen = Screen.ORDERS, orderBack = Screen.ORDERS;
+    private Screen screen = Screen.LIVE, orderBack = Screen.ORDERS;
     private String orderId, mapOrderId;
     private int bid;
+    private int lastDriverTab = -1;
     private boolean sound, dark, foreground, destroyed, pending, online, connectedOnce, attempted, resumeMic;
+    private boolean wakeEnabled;
     private boolean polling;
     private String connectionError = "", reply = "", caption = "", captionTitle = "", signature = "";
     private LinearLayout root, header, body, footer, banner, captionRow;
+    private FrameLayout liveStage;
+    private LinearLayout liveSheet;
     private ScrollView scroll;
     private TextView captionLabel, captionValue, micLabel, shiftClock, elapsedLabel;
     private String typedCommand = "";
@@ -91,20 +103,26 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        preferences = getSharedPreferences("driver", MODE_PRIVATE);
+        preferences = getSharedPreferences(getResources().getBoolean(R.bool.local_case_build) ? "driver-local-case" : "driver",
+                MODE_PRIVATE);
         sound = preferences.getBoolean("sound", true);
+        wakeEnabled = preferences.getBoolean("wake_enabled", false);
         if (saved != null) {
-            screen = Screen.valueOf(saved.getString("screen", "ORDERS"));
+            screen = Screen.valueOf(saved.getString("screen", "LIVE"));
             orderId = saved.getString("order");
             bid = saved.getInt("bid");
         }
-        openServer(preferences.getString("server", getString(R.string.default_server)));
+        boolean embedded = getApplication() instanceof DriveApi.DeviceProvider;
+        String server = embedded && !preferences.getBoolean("offline_server_enabled", false) ? null
+                : preferences.getString("server", getString(R.string.default_server));
+        openServer(server);
     }
 
     private void openServer(String server) {
         if (voice != null) voice.shutdown();
-        api = new DriveApi(server, preferences);
+        api = server == null ? ((DriveApi.DeviceProvider) getApplication()).openDevice() : new DriveApi(server, preferences);
         voice = new DriverVoice(this, api, this);
+        voice.setSpeaker(preferences.getInt("voice_speaker", 0));
         voiceState = DriverVoice.State.IDLE;
         state = null;
         analytics = null;
@@ -125,8 +143,8 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         foreground = true;
         if (resumeMic) {
             resumeMic = false;
-            voice.start();
-        }
+            startMic();
+        } else armWake();
         refresh();
     }
 
@@ -192,12 +210,23 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     }
 
     private void applyState(JSONObject projection) {
+        boolean initial = state == null;
         state = projection;
         voice.setRecognitionProvider(object(projection, "profile").optString("stt_provider", "auto"));
         connectedOnce = attempted = online = true;
         connectionError = "";
         refreshBanner();
         updateContent(false);
+        if (initial) {
+            root.post(this::reportFullyDrawn);
+            DriverVoice active = voice;
+            main.postDelayed(() -> {
+                if (!destroyed && active == voice && foreground) {
+                    active.prepareSpeech(sound);
+                    armWake();
+                }
+            }, 350);
+        }
         if (foreground && voiceState != DriverVoice.State.SPEAKING && voiceState != DriverVoice.State.CAPTURING) {
             JSONArray available = array(projection, "speech");
             JSONObject latest = null;
@@ -260,7 +289,12 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             reply = result.optString("text", "");
             notifyResult(reply);
             speak(result.optJSONObject("speech"));
-            updateContent(true);
+            updateContent(true, screen != Screen.ASSISTANT);
+            if (screen == Screen.ASSISTANT) {
+                scroll.post(() -> {
+                    if (screen == Screen.ASSISTANT) scroll.scrollTo(0, body.getHeight());
+                });
+            }
             refresh();
         }, true);
     }
@@ -323,6 +357,8 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             }
         });
         root.addView(scroll, new LinearLayout.LayoutParams(MATCH, 0, 1));
+        liveStage = new FrameLayout(this);
+        root.addView(liveStage, new LinearLayout.LayoutParams(MATCH, 0, 1));
         footer = ui.column();
         footer.setBackgroundColor(ui.surface);
         root.addView(footer, new LinearLayout.LayoutParams(MATCH, WRAP));
@@ -359,7 +395,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     }
 
     private boolean isTab() {
-        return screen == Screen.ORDERS || screen == Screen.ASSISTANT || screen == Screen.HISTORY || screen == Screen.SETTINGS;
+        return screen == Screen.LIVE || screen == Screen.MY_ORDERS || screen == Screen.PROFILE;
     }
 
     private void refreshHeader() {
@@ -367,9 +403,13 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         if (!isTab()) header.addView(ui.iconButton("back", "Назад", this::back));
         String title;
         switch (screen) {
+            case LIVE: title = "Эфир"; break;
+            case MY_ORDERS: title = "Ваши заказы"; break;
+            case PROFILE: title = "Профиль водителя"; break;
             case MAP: title = "Карта"; break;
             case ASSISTANT: title = "Drivee AI"; break;
             case HISTORY: title = "Аналитика"; break;
+            case RECORDS: title = "История и журнал"; break;
             case SETTINGS: title = "Настройки"; break;
             case ORDER: title = "Детали заказа"; break;
             case BID: title = "Ставка"; break;
@@ -377,16 +417,29 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             case FILTERS: title = "Фильтры"; break;
             case VOICE: title = "Голос и язык"; break;
             case SHIFT: title = "Симулятор"; break;
-            default: title = "Смена";
+            default: title = "Заказы рядом";
         }
         TextView heading = ui.text(title, 29, ui.text, true);
         if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
         LinearLayout.LayoutParams fill = new LinearLayout.LayoutParams(0, WRAP, 1);
         fill.leftMargin = ui.dp(isTab() ? 0 : 9);
         header.addView(heading, fill);
-        if (screen == Screen.ORDERS)
+        if (screen == Screen.ORDERS) {
+            LinearLayout assistant = ui.row();
+            assistant.setMinimumHeight(ui.dp(48));
+            assistant.setPadding(ui.dp(9), 0, ui.dp(9), 0);
+            assistant.setContentDescription("Открыть помощника");
+            assistant.addView(ui.icon("wave", ui.accentInk), new LinearLayout.LayoutParams(ui.dp(17), ui.dp(17)));
+            TextView label = ui.text("Помощник", 13, ui.accentInk, true);
+            label.setPadding(ui.dp(5), 0, 0, 0);
+            label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            assistant.addView(label);
+            ui.tappable(assistant, ui.soft, 24, false, () -> navigate(Screen.ASSISTANT));
+            LinearLayout.LayoutParams shortcut = new LinearLayout.LayoutParams(WRAP, WRAP);
+            shortcut.rightMargin = ui.dp(8);
+            header.addView(assistant, shortcut);
             header.addView(ui.iconButton("bell", "Уведомления", () -> navigate(Screen.ALERTS)));
-        else if (screen == Screen.ASSISTANT)
+        } else if (screen == Screen.ASSISTANT)
             header.addView(ui.iconButton("settings", "Голос и язык", () -> navigate(Screen.VOICE)));
     }
 
@@ -404,64 +457,112 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         captionSpace.setMargins(ui.dp(16), ui.dp(5), ui.dp(16), ui.dp(4));
         footer.addView(captionRow, captionSpace);
 
+        LinearLayout compose = null;
         if (screen == Screen.ASSISTANT) {
-            LinearLayout compose = ui.row();
-            compose.setPadding(ui.dp(16), ui.dp(4), ui.dp(16), 0);
+            compose = ui.row();
+            compose.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
+            compose.setBackground(ui.shape(ui.surface, 30, true));
             EditText input = new EditText(this);
             input.setSingleLine(true);
             input.setTypeface(ui.regularFont());
-            input.setHint("Спросите о смене");
+            input.setHint("Задайте вопрос");
             input.setText(typedCommand);
             input.setTextColor(ui.text);
             input.setHintTextColor(ui.muted);
             input.setTextSize(16);
             input.setMinimumHeight(ui.dp(48));
             input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(240)});
-            input.setPadding(ui.dp(10), 0, ui.dp(7), 0);
-            input.setBackground(ui.shape(ui.background, 12, true));
+            input.setPadding(ui.dp(8), 0, ui.dp(6), 0);
+            input.setBackgroundColor(Color.TRANSPARENT);
             input.addTextChangedListener(new TextWatcher() {
                 @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
                 @Override public void onTextChanged(CharSequence s, int start, int before, int count) { typedCommand = s.toString(); }
                 @Override public void afterTextChanged(Editable value) {}
             });
             compose.addView(input, new LinearLayout.LayoutParams(0, WRAP, 1));
-            compose.addView(ui.iconButton("send", "Отправить команду", () -> {
+            Runnable submit = () -> {
                 String message = typedCommand.trim();
                 if (message.isEmpty()) return;
                 if (pending || state == null) { notifyError("Дождитесь ответа."); return; }
                 input.setText("");
                 hideKeyboard();
                 command(message, null, null);
-            }));
-            ui.add(footer, compose, 0);
+            };
+            input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
+            input.setOnEditorActionListener((view, action, event) -> {
+                if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEND) return false;
+                submit.run();
+                return true;
+            });
+            compose.addView(ui.iconButton("up", "Отправить команду", submit, true));
         }
 
         LinearLayout mic = ui.row();
         mic.setGravity(Gravity.CENTER);
-        mic.setMinimumHeight(ui.dp(screen == Screen.ASSISTANT ? 62 : 50));
+        mic.setMinimumHeight(ui.dp(compose != null ? 48 : 50));
         micIcon = ui.icon("mic", screen == Screen.ASSISTANT ? ui.accentText : ui.accentInk);
         mic.addView(micIcon, new LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)));
         micLabel = ui.text("", 16, screen == Screen.ASSISTANT ? ui.accentText : ui.accentInk, true);
         LinearLayout.LayoutParams micText = new LinearLayout.LayoutParams(WRAP, WRAP);
         micText.leftMargin = ui.dp(8);
         mic.addView(micLabel, micText);
-        ui.tappable(mic, screen == Screen.ASSISTANT ? ui.accent : ui.soft, 16, false, this::toggleMic);
+        ui.tappable(mic, screen == Screen.ASSISTANT ? ui.accent : ui.soft, compose != null ? 24 : 16, false, this::toggleMic);
         LinearLayout.LayoutParams micSpace = new LinearLayout.LayoutParams(MATCH, WRAP);
         micSpace.setMargins(ui.dp(16), ui.dp(5), ui.dp(16), ui.dp(5));
         micButton = mic;
-        footer.addView(micButton, micSpace);
+        if (compose != null) {
+            micLabel.setVisibility(View.GONE);
+            compose.addView(micButton, 0, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
+            footer.addView(compose, micSpace);
+        } else {
+            footer.addView(micButton, micSpace);
+        }
 
-        if (isTab()) {
-            ui.separator(footer, 3);
-            LinearLayout tabs = ui.row();
-            tabs.setPadding(ui.dp(6), ui.dp(3), ui.dp(6), ui.dp(4));
-            addTab(tabs, Screen.ORDERS, "Смена", "clock");
-            addTab(tabs, Screen.ASSISTANT, "Помощник", "mic");
-            addTab(tabs, Screen.HISTORY, "Аналитика", "chart");
-            addTab(tabs, Screen.SETTINGS, "Ещё", "menu");
-            footer.addView(tabs, new LinearLayout.LayoutParams(MATCH, WRAP));
+        if (isTab() && (screen != Screen.LIVE || state == null)) {
+            LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(MATCH, WRAP);
+            space.setMargins(ui.dp(16), ui.dp(4), ui.dp(16), ui.dp(7));
+            footer.addView(driverTabs(), space);
         }
         updateVoiceView();
+    }
+
+    private FrameLayout driverTabs() {
+        FrameLayout container = new FrameLayout(this);
+        container.setBackground(ui.shape(dark ? ui.surface : 0xfff7f7f7, 24, false));
+        container.setElevation(ui.dp(6));
+        LinearLayout tabs = ui.row();
+        tabs.setPadding(ui.dp(5), ui.dp(4), ui.dp(5), ui.dp(4));
+        View indicator = new View(this);
+        GradientDrawable ring = ui.shape(ui.soft, 17, false);
+        ring.setStroke(ui.dp(1.5f), ui.accentInk);
+        indicator.setBackground(ring);
+        indicator.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        container.addView(indicator, new FrameLayout.LayoutParams(0, ui.dp(52), Gravity.TOP | Gravity.LEFT));
+        container.addView(tabs, new FrameLayout.LayoutParams(MATCH, WRAP));
+        addTab(tabs, Screen.LIVE, "Эфир", "car");
+        addTab(tabs, Screen.MY_ORDERS, "Заказы", "history");
+        addTab(tabs, Screen.PROFILE, "Профиль", "person");
+        int selected = screen == Screen.LIVE ? 0 : screen == Screen.MY_ORDERS ? 1 : 2;
+        int previous = lastDriverTab;
+        lastDriverTab = selected;
+        tabs.post(() -> {
+            View selectedTab = tabs.getChildAt(selected);
+            int gutter = ui.dp(2);
+            FrameLayout.LayoutParams geometry = (FrameLayout.LayoutParams) indicator.getLayoutParams();
+            geometry.width = Math.max(0, selectedTab.getWidth() - 2 * gutter);
+            geometry.height = selectedTab.getHeight();
+            geometry.topMargin = selectedTab.getTop();
+            indicator.setLayoutParams(geometry);
+            float destination = selectedTab.getLeft() + gutter;
+            if (previous >= 0 && previous != selected && ValueAnimator.areAnimatorsEnabled()) {
+                indicator.setTranslationX(tabs.getChildAt(previous).getLeft() + gutter);
+                indicator.animate().translationX(destination).setDuration(235)
+                        .setInterpolator(new DecelerateInterpolator()).start();
+            } else {
+                indicator.setTranslationX(destination);
+            }
+        });
+        return container;
     }
 
     private void addTab(LinearLayout tabs, Screen destination, String label, String icon) {
@@ -470,10 +571,18 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         tab.setGravity(Gravity.CENTER);
         tab.setContentDescription(label);
         tab.setSelected(active);
-        ui.tappable(tab, Color.TRANSPARENT, 11, false, () -> navigate(destination));
+        ui.tappable(tab, Color.TRANSPARENT, 17, false, () -> navigate(destination));
+        GradientDrawable hoverRing = ui.shape(Color.TRANSPARENT, 17, false);
+        tab.setForeground(hoverRing);
+        tab.setOnHoverListener((view, event) -> {
+            boolean hover = event.getActionMasked() != MotionEvent.ACTION_HOVER_EXIT;
+            hoverRing.setStroke(hover || view.hasFocus() ? ui.dp(1.5f) : 0, ui.accentInk);
+            return false;
+        });
+        tab.setOnFocusChangeListener((view, focused) ->
+                hoverRing.setStroke(focused || view.isHovered() ? ui.dp(1.5f) : 0, ui.accentInk));
         LinearLayout mark = ui.row();
         mark.setGravity(Gravity.CENTER);
-        if (active) mark.setBackground(ui.shape(ui.soft, 11, false));
         mark.addView(ui.icon(icon, active ? ui.accentInk : ui.muted), new LinearLayout.LayoutParams(ui.dp(21), ui.dp(21)));
         tab.addView(mark, new LinearLayout.LayoutParams(ui.dp(51), ui.dp(29)));
         TextView name = ui.text(label, 11, active ? ui.accentInk : ui.muted, active);
@@ -498,6 +607,10 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         if (state == null) return screen + "|" + attempted + "|" + connectionError;
         JSONObject selected = currentOrder();
         switch (screen) {
+            case LIVE: return screen + "|" + object(state, "shift").optString("shift_id")
+                    + "|" + state.optBoolean("playing") + "|" + (state.optDouble("progress") >= 1)
+                    + "|" + array(state, "orders").length() + "|" + object(state, "stats").optString("earnings");
+            case MY_ORDERS: return screen + "|" + array(state, "history") + "|" + array(state, "orders");
             case ORDERS: return screen + "|" + state.optBoolean("playing") + "|" + (state.optDouble("progress", 0) >= 1)
                     + "|" + array(state, "orders") + "|" + array(state, "notifications").length()
                     + "|" + object(state, "stats").optDouble("earnings", 0)
@@ -508,7 +621,8 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             case ORDER: return screen + "|" + orderId + "|" + selected;
             case BID: return screen + "|" + orderId + "|" + (selected == null ? "gone" : selected.optString("decision"));
             case ALERTS: return screen + "|" + array(state, "notifications");
-            case HISTORY: return screen + "|" + analyticsKey() + "|" + array(state, "history");
+            case HISTORY:
+            case RECORDS: return screen + "|" + analyticsKey();
             case SHIFT: return screen + "|" + object(state, "shift") + state.optBoolean("playing") + state.optDouble("speed");
             case FILTERS:
             case SETTINGS:
@@ -520,30 +634,53 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     private void updateContent(boolean force) { updateContent(force, true); }
 
     private void updateContent(boolean force, boolean preserveScroll) {
+        boolean showLive = screen == Screen.LIVE && state != null;
+        root.setBackgroundColor(screen == Screen.PROFILE || screen == Screen.MY_ORDERS ? ui.surface : ui.background);
+        liveStage.setVisibility(showLive ? View.VISIBLE : View.GONE);
+        header.setVisibility(showLive ? View.GONE : View.VISIBLE);
+        scroll.setVisibility(showLive ? View.GONE : View.VISIBLE);
+        footer.setVisibility(showLive ? View.GONE : View.VISIBLE);
         String next = contentSignature();
-        if (!force && signature.equals(next)) {
+        boolean sameMap = map == null || map.uses2Gis() == "2gis".equals(object(state, "diagnostics").optString("map_provider"));
+        if (!force && sameMap && signature.equals(next)) {
             if (shiftClock != null && state != null)
                 shiftClock.setText(screen == Screen.ORDERS ? feedClock() : shiftTime());
             if (elapsedLabel != null) elapsedLabel.setText(elapsedText());
             if (screen == Screen.ORDERS && map != null) map.setProjection(state, state.optJSONObject("recommendation"));
+            if (showLive && map != null) {
+                map.setProjection(state, state.optJSONObject("recommendation"));
+                setLiveMapMode();
+            }
             return;
         }
         signature = next;
-        if (screen == Screen.MAP && map != null && map.getParent() == body && state != null && !force) {
+        if (showLive && !force && sameMap && liveSheet != null && map != null && map.getParent() == liveStage) {
+            map.setProjection(state, state.optJSONObject("recommendation"));
+            setLiveMapMode();
+            fillLiveSheet();
+            return;
+        }
+        if (screen == Screen.MAP && sameMap && map != null && map.getParent() == body && state != null && !force) {
             map.setProjection(state, mapOrder());
             updateDemand();
             return;
         }
         int y = preserveScroll ? scroll.getScrollY() : 0;
         if (map != null) { map.close(); map = null; }
+        liveStage.removeAllViews();
+        liveSheet = null;
         shiftClock = null;
         elapsedLabel = null;
         body.removeAllViews();
         if (state == null && screen != Screen.SETTINGS) {
             placeholder(attempted ? "Не удалось открыть смену" : "Открываем смену…", connectionError);
-            if (attempted) ui.add(body, ui.button("Изменить адрес сервера", false, this::serverDialog), 14);
+            if (attempted) ui.add(body, api.isLocal() ? ui.button("Повторить", false, this::refresh)
+                    : ui.button("Изменить адрес сервера", false, this::serverDialog), 14);
         } else {
             switch (screen) {
+                case LIVE: showLiveStage(); break;
+                case MY_ORDERS: showMyOrders(); break;
+                case PROFILE: showDriverProfile(); break;
                 case ORDERS: showFeed(); break;
                 case MAP: showMap(); break;
                 case ASSISTANT: showAssistant(); break;
@@ -551,6 +688,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
                 case BID: showBid(); break;
                 case ALERTS: showAlerts(); break;
                 case HISTORY: showHistory(); break;
+                case RECORDS: showHistory(); break;
                 case SETTINGS: showSettings(); break;
                 case FILTERS: showFilters(); break;
                 case VOICE: showVoice(); break;
@@ -559,6 +697,223 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         }
         if (y > 0) scroll.post(() -> scroll.scrollTo(0, y));
     }
+
+    private void showLiveStage() {
+        boolean with2Gis = "2gis".equals(object(state, "diagnostics").optString("map_provider"));
+        map = new NativeDriverMap(this, dark, true, with2Gis ? api : null);
+        map.setImmersive(true);
+        map.setProjection(state, state.optJSONObject("recommendation"));
+        map.setLocateAction(this::requestLocation);
+        if (lastLocation != null) map.setLocation(lastLocation.getLatitude(), lastLocation.getLongitude());
+        setLiveMapMode();
+        liveStage.addView(map, new FrameLayout.LayoutParams(MATCH, MATCH));
+
+        TextView mark = ui.text("coo-pilot", 19, Color.WHITE, true);
+        mark.setPadding(ui.dp(13), ui.dp(9), ui.dp(13), ui.dp(9));
+        mark.setBackground(ui.shape(0xff1e1e1e, 23, false));
+        placeOnLive(mark, WRAP, WRAP, Gravity.TOP | Gravity.START, 14, 13, 0, 0);
+        LinearLayout city = ui.row();
+        city.setPadding(ui.dp(11), 0, ui.dp(11), 0);
+        city.addView(ui.icon("pin", ui.text), new LinearLayout.LayoutParams(ui.dp(17), ui.dp(17)));
+        TextView name = ui.text("Якутск", 14, ui.text, true);
+        name.setPadding(ui.dp(6), 0, 0, 0);
+        city.addView(name);
+        ui.tappable(city, ui.surface, 23, false, this::requestLocation);
+        city.setContentDescription("Якутск. Моё местоположение");
+        placeOnLive(city, WRAP, ui.dp(44), Gravity.TOP | Gravity.END, 0, 13, 14, 0);
+
+        boolean wide = getResources().getConfiguration().screenWidthDp >= 700;
+        liveSheet = ui.column();
+        liveSheet.setPadding(ui.dp(17), ui.dp(10), ui.dp(17), ui.dp(15));
+        liveSheet.setBackground(ui.shape(ui.surface, 27, false));
+        liveSheet.setElevation(ui.dp(8));
+        placeOnLive(liveSheet, wide ? ui.dp(460) : MATCH, WRAP,
+                Gravity.BOTTOM | (wide ? Gravity.END : Gravity.CENTER_HORIZONTAL), 12, 0, wide ? 76 : 12, 74);
+        fillLiveSheet();
+        View tabs = driverTabs();
+        placeOnLive(tabs, wide ? ui.dp(390) : MATCH, WRAP, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 15, 0, 15, 8);
+
+        captionRow = ui.column();
+        ui.pad(captionRow, 11);
+        captionRow.setBackground(ui.shape(0xff1e1e1e, 13, false));
+        captionRow.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        captionLabel = ui.text("", 12, 0xffd7f6bd, true);
+        captionValue = ui.text("", 15, Color.WHITE, false);
+        ui.add(captionRow, captionLabel, 0);
+        ui.add(captionRow, captionValue, 4);
+        captionRow.setElevation(ui.dp(13));
+        placeOnLive(captionRow, ui.dp(226), WRAP, Gravity.BOTTOM | Gravity.END, 0, 0, 14, wide ? 140 : 330);
+
+        LinearLayout assistant = ui.row();
+        assistant.setGravity(Gravity.CENTER);
+        micIcon = ui.icon("wave", ui.accentText);
+        assistant.addView(micIcon, new LinearLayout.LayoutParams(ui.dp(23), ui.dp(23)));
+        micLabel = ui.text("", 12, ui.accentText, true);
+        micButton = assistant;
+        ui.tappable(assistant, ui.accent, 17, false, this::toggleMic);
+        assistant.setOnLongClickListener(v -> { navigate(Screen.ASSISTANT); return true; });
+        assistant.setTooltipText("Удерживайте, чтобы открыть чат");
+        assistant.setElevation(ui.dp(12));
+        placeOnLive(assistant, ui.dp(52), ui.dp(52), Gravity.BOTTOM | Gravity.END, 0, 0, 14, wide ? 80 : 270);
+        updateVoiceView();
+        maybeExplainLocation();
+    }
+
+    private void setLiveMapMode() {
+        ConnectivityManager connection = getSystemService(ConnectivityManager.class);
+        NetworkCapabilities network = connection == null ? null : connection.getNetworkCapabilities(connection.getActiveNetwork());
+        boolean diagram = api.isLocal() && (network == null || !network.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET));
+        if (diagram && !map.isZoneDiagram()) map.showZoneDiagram();
+        if (!diagram && map.isZoneDiagram()) map.showRealMap();
+    }
+
+    private void maybeExplainLocation() {
+        if (preferences.getBoolean("location_explained", false)
+                || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) return;
+        preferences.edit().putBoolean("location_explained", true).apply();
+        LinearLayout card = ui.column();
+        ui.pad(card, 21);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setBackground(ui.shape(ui.surface, 26, false));
+        LinearLayout badge = ui.row();
+        badge.setGravity(Gravity.CENTER);
+        badge.setBackground(ui.shape(ui.soft, 16, false));
+        badge.addView(ui.icon("pin", ui.text), new LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)));
+        card.addView(badge, new LinearLayout.LayoutParams(ui.dp(51), ui.dp(51)));
+        ui.add(card, centeredText("Точная геолокация", 12, ui.muted, true), 15);
+        ui.add(card, centeredText("Получайте заказы рядом", 23, ui.text, true), 7);
+        ui.add(card, centeredText("Разрешите доступ, чтобы показать ваше положение и маршрут подачи, когда у заказа есть координаты.",
+                14, ui.muted, false), 9);
+        AlertDialog prompt = dialog().setView(card).create();
+        ui.add(card, ui.button("Разрешить геолокацию", true, () -> {
+            prompt.dismiss();
+            requestLocation();
+        }), 16);
+        TextView later = ui.button("Не сейчас", false, prompt::dismiss);
+        ui.tappable(later, ui.surface, 13, false, prompt::dismiss);
+        ui.add(card, later, 3);
+        prompt.show();
+        if (prompt.getWindow() != null)
+            prompt.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+    }
+
+    private TextView centeredText(String value, int size, int color, boolean strong) {
+        TextView text = ui.text(value, size, color, strong);
+        text.setGravity(Gravity.CENTER);
+        return text;
+    }
+
+    private void placeOnLive(View view, int width, int height, int gravity, int left, int top, int right, int bottom) {
+        FrameLayout.LayoutParams space = new FrameLayout.LayoutParams(width, height, gravity);
+        space.setMargins(ui.dp(left), ui.dp(top), ui.dp(right), ui.dp(bottom));
+        liveStage.addView(view, space);
+    }
+
+    private void fillLiveSheet() {
+        liveSheet.removeAllViews();
+        View handle = new View(this);
+        handle.setBackground(ui.shape(ui.border, 4, false));
+        LinearLayout.LayoutParams bar = new LinearLayout.LayoutParams(ui.dp(40), ui.dp(4));
+        bar.gravity = Gravity.CENTER_HORIZONTAL;
+        liveSheet.addView(handle, bar);
+        boolean playing = state.optBoolean("playing"), finished = state.optDouble("progress") >= 1;
+        ui.add(liveSheet, ui.text(playing ? "Вы на линии" : finished ? "Смена завершена" : "Начать смену", 27, ui.text, true), 14);
+        String detail = playing ? "Подбираем заказы по выгоде." : finished ? "Посмотрите итоги или повторите смену." : "Выйдите на линию, когда будете готовы.";
+        ui.add(liveSheet, ui.text(detail, 14, ui.muted, false), 5);
+        ui.add(liveSheet, ui.button(playing ? "Завершить смену" : finished ? "Начать заново" : "Выйти на линию",
+                !playing, () -> playback(playing ? "pause" : finished ? "restart" : "play", 1)), 12);
+        LinearLayout shortcuts = ui.row();
+        int count = array(state, "orders").length();
+        LinearLayout orders = liveAction("history", count > 0 ? "Заказы рядом · " + count : "Заказы рядом",
+                "Подобраны по выгоде", ui.raised, ui.text, () -> navigate(Screen.ORDERS));
+        LinearLayout earnings = liveAction("chart", "Выплаты", "Итоги смены", ui.soft, ui.accentInk, () -> navigate(Screen.HISTORY));
+        shortcuts.addView(orders, new LinearLayout.LayoutParams(0, WRAP, 2));
+        LinearLayout.LayoutParams payout = new LinearLayout.LayoutParams(0, WRAP, 1);
+        payout.leftMargin = ui.dp(8);
+        shortcuts.addView(earnings, payout);
+        ui.add(liveSheet, shortcuts, 10);
+        String source = object(state, "shift").optBoolean("demo") ? "Демо · синтетические данные" : "Симуляция · данные кейса Drivee";
+        ui.add(liveSheet, ui.text(source + " · " + time(state.optString("now")), 12, ui.muted, false), 10);
+    }
+
+    private LinearLayout liveAction(String icon, String title, String hint, int background, int ink, Runnable action) {
+        LinearLayout card = ui.column();
+        ui.pad(card, 10);
+        LinearLayout line = ui.row();
+        line.addView(ui.icon(icon, ink), new LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)));
+        TextView heading = ui.text(title, 13, ink, true);
+        heading.setPadding(ui.dp(6), 0, 0, 0);
+        line.addView(heading, new LinearLayout.LayoutParams(0, WRAP, 1));
+        ui.add(card, line, 0);
+        ui.add(card, ui.text(hint, 11, ui.muted, false), 5);
+        ui.tappable(card, background, 15, false, action);
+        return card;
+    }
+
+    private void showMyOrders() {
+        ui.add(body, ui.text("Здесь появятся принятые и завершённые поездки.", 15, ui.muted, false), 0);
+        JSONArray available = array(state, "orders");
+        boolean hasBids = false;
+        for (int i = 0; i < available.length(); i++) {
+            JSONObject item = available.optJSONObject(i);
+            if (item == null || !"bid".equals(item.optString("decision"))) continue;
+            hasBids = true;
+            addTicket(item, true, () -> openOrder(item));
+        }
+        int completed = object(state, "stats").optInt("completed");
+        if (!hasBids && completed == 0) {
+            LinearLayout empty = panel(ui.raised);
+            LinearLayout glyph = ui.row();
+            glyph.setGravity(Gravity.CENTER);
+            glyph.setBackground(ui.shape(ui.soft, 17, false));
+            glyph.addView(ui.icon("history", ui.muted), new LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)));
+            LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(ui.dp(52), ui.dp(52));
+            space.gravity = Gravity.CENTER_HORIZONTAL;
+            empty.addView(glyph, space);
+            TextView heading = ui.text("Заказов пока нет", 21, ui.text, true);
+            heading.setGravity(Gravity.CENTER);
+            ui.add(empty, heading, 15);
+            TextView note = ui.text("Выйдите на линию, чтобы получить первый заказ.", 14, ui.muted, false);
+            note.setGravity(Gravity.CENTER);
+            ui.add(empty, note, 8);
+            ui.add(empty, ui.button("Перейти в эфир", true, () -> navigate(Screen.LIVE)), 17);
+            ui.add(body, empty, 25);
+        } else if (completed > 0) {
+            setting("Завершённые поездки", Integer.toString(completed), () -> navigate(Screen.RECORDS));
+        }
+        ui.add(body, ui.button("Открыть помощника", false, () -> navigate(Screen.ASSISTANT)), 12);
+    }
+
+    private void showDriverProfile() {
+        ui.add(body, ui.text("Данные для профиля в симуляции.", 15, ui.muted, false), 2);
+        heading("Личные данные", 22);
+        EditText name = profileField("Имя и фамилия", "Введите имя", "name", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        EditText phone = profileField("Телефон", "+7 000 000-00-00", "phone", InputType.TYPE_CLASS_PHONE);
+        EditText city = profileField("Город", "Ваш город", "city", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        heading("Автомобиль", 23);
+        EditText car = profileField("Марка и модель", "Например, Kia Rio", "car", InputType.TYPE_CLASS_TEXT);
+        EditText number = profileField("Госномер", "А 000 АА 00", "plate", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        EditText license = profileField("Водительское удостоверение", "Серия и номер", "license", InputType.TYPE_CLASS_TEXT);
+        ui.add(body, ui.button("Сохранить", true, () -> {
+            preferences.edit().putString("profile_name", editValue(name)).putString("profile_phone", editValue(phone))
+                    .putString("profile_city", editValue(city)).putString("profile_car", editValue(car))
+                    .putString("profile_plate", editValue(number)).putString("profile_license", editValue(license)).apply();
+            notifyResult("Профиль сохранён на устройстве.");
+        }), 16);
+        setting("Настройки", "", () -> navigate(Screen.SETTINGS));
+        setting("Помощник", "", () -> navigate(Screen.ASSISTANT));
+    }
+
+    private EditText profileField(String label, String hint, String key, int type) {
+        EditText input = field(label, preferences.getString("profile_" + key, ""), type);
+        input.setHint(hint);
+        input.setHintTextColor(ui.muted);
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(90)});
+        input.setBackground(ui.shape(ui.raised, 16, false));
+        return input;
+    }
+
+    private static String editValue(EditText input) { return input.getText().toString().trim(); }
 
     private void showFeed() {
         boolean playing = state.optBoolean("playing"), finished = state.optDouble("progress", 0) >= 1;
@@ -712,7 +1067,8 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     }
 
     private void setupMap(boolean compact, JSONObject order) {
-        map = new NativeDriverMap(this, dark, compact);
+        boolean has2Gis = "2gis".equals(object(state, "diagnostics").optString("map_provider"));
+        map = new NativeDriverMap(this, dark, compact, has2Gis ? api : null);
         map.setProjection(state, order);
         map.setLocateAction(this::requestLocation);
         map.setOpenAction(() -> {
@@ -748,14 +1104,44 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     }
 
     private void showAssistant() {
+        JSONArray history = array(state, "history");
+        if (history.length() == 0 && reply.isEmpty()) {
+            LinearLayout intro = ui.column();
+            intro.setGravity(Gravity.CENTER_HORIZONTAL);
+            LinearLayout symbol = ui.row();
+            symbol.setGravity(Gravity.CENTER);
+            symbol.setBackground(ui.shape(ui.soft, 19, false));
+            symbol.addView(ui.icon("wave", ui.accentInk), new LinearLayout.LayoutParams(ui.dp(27), ui.dp(27)));
+            intro.addView(symbol, new LinearLayout.LayoutParams(ui.dp(55), ui.dp(55)));
+            TextView question = ui.text("Чем помочь со сменой?", 25, ui.text, true);
+            question.setGravity(Gravity.CENTER);
+            ui.add(intro, question, 11);
+            ui.add(body, intro, 18);
+        }
         JSONObject recommendation = state.optJSONObject("recommendation");
         if (recommendation != null) {
-            heading("Совет по заказу", reply.isEmpty() ? 0 : 15);
-            addTicket(recommendation, false, () -> openOrder(recommendation));
+            LinearLayout card = ui.row();
+            ui.pad(card, 11);
+            LinearLayout mark = ui.row();
+            mark.setGravity(Gravity.CENTER);
+            mark.setBackground(ui.shape(ui.soft, 14, false));
+            mark.addView(ui.icon("car", ui.accentInk), new LinearLayout.LayoutParams(ui.dp(21), ui.dp(21)));
+            card.addView(mark, new LinearLayout.LayoutParams(ui.dp(43), ui.dp(43)));
+            LinearLayout copy = ui.column();
+            copy.setPadding(ui.dp(10), 0, ui.dp(8), 0);
+            ui.add(copy, ui.text("Совет по заказу", 14, ui.text, true), 0);
+            ui.add(copy, ui.text(zone(recommendation.optString("from_zone")) + " → " + zone(recommendation.optString("to_zone")), 13, ui.muted, false), 4);
+            if (!recommendation.isNull("pickup_m")) {
+                ui.add(copy, ui.text(kilometers(recommendation.optDouble("pickup_m")) + " до подачи", 12, ui.muted, false), 3);
+            }
+            card.addView(copy, new LinearLayout.LayoutParams(0, WRAP, 1));
+            card.addView(ui.text(money(recommendation, "price"), 21, ui.accentInk, true));
+            ui.tappable(card, ui.surface, 22, true, () -> openOrder(recommendation));
+            ui.add(body, card, 15);
             LinearLayout actions = ui.row();
             addWeighted(actions, ui.button("Бери", true, () -> command("Бери", recommendation.optString("order_id"), null)), 0);
             addWeighted(actions, ui.button("Пропусти", false, () -> command("Пропусти", recommendation.optString("order_id"), null)), 8);
-            ui.add(body, actions, 15);
+            ui.add(body, actions, 7);
             ui.add(body, ui.button("Своя цена", false, () -> openBid(recommendation)), 8);
         }
         LinearLayout quick = ui.row();
@@ -766,7 +1152,6 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         addWeighted(analysis, ui.button("Сравнить заказы", false, () -> command("Сравни заказы", null, null)), 0);
         addWeighted(analysis, ui.button("Разобрать смену", false, () -> command("Разбери смену", null, null)), 7);
         ui.add(body, analysis, 7);
-        JSONArray history = array(state, "history");
         boolean containsReply = false;
         for (int i = Math.max(0, history.length() - 16); i < history.length(); i++) {
             JSONObject item = history.optJSONObject(i);
@@ -783,6 +1168,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
 
     private void addMessage(String source, String message, boolean driver) {
         LinearLayout bubble = panel(driver ? ui.soft : ui.surface);
+        bubble.setBackground(ui.shape(driver ? ui.soft : ui.surface, 19, true));
         ui.add(bubble, ui.text(source, 11, ui.muted, true), 0);
         ui.add(bubble, ui.text(message, 15, ui.text, false), 3);
         ui.add(body, bubble, 8);
@@ -897,7 +1283,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             catch (Exception problem) { return new JSONObject().put("error", message(problem, "Отчёт недоступен.")); }
         }, result -> {
             if (key.equals(loadingReportKey)) loadingReportKey = "";
-            if (screen != Screen.HISTORY || !key.equals(analyticsKey())) return;
+            if ((screen != Screen.HISTORY && screen != Screen.RECORDS) || !key.equals(analyticsKey())) return;
             analytics = result;
             reportKey = key;
             updateContent(true);
@@ -924,9 +1310,14 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         } else if (analytics.has("error")) {
             ui.add(body, ui.text(analytics.optString("error"), 15, ui.danger, false), 16);
             ui.add(body, ui.button("Повторить", false, () -> { reportKey = ""; updateContent(true); }), 8);
+        } else if (screen == Screen.RECORDS) {
+            setting("История смен", Integer.toString(array(analytics, "shifts").length()), () -> showReportHistory(analytics, true));
+            setting("Завершённые заказы", Integer.toString(analytics.optInt("rides")), () -> showReportHistory(analytics, false));
         } else showReport(analytics);
-        ui.add(body, ui.button("Журнал команд", false, this::showCommandLog), 12);
-        ui.add(body, ui.button("Скачать log.csv", false, this::saveLog), 8);
+        if (screen == Screen.RECORDS) {
+            setting("Журнал команд", "", this::showCommandLog);
+            ui.add(body, ui.button("Скачать журнал", false, this::saveLog), 12);
+        }
     }
 
     private void showReport(JSONObject report) {
@@ -959,8 +1350,6 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             ui.add(body, chart, 10);
         }
         setting("Расходы за " + report.optString("day"), report.isNull("today_expense") ? "Внести" : "Изменить", () -> editExpenses(report));
-        setting("История смен", Integer.toString(array(report, "shifts").length()), () -> showReportHistory(report, true));
-        setting("Завершённые заказы", Integer.toString(report.optInt("rides")), () -> showReportHistory(report, false));
         LinearLayout advice = panel(ui.soft);
         ui.add(advice, ui.text(report.optString("tip"), 14, ui.text, false), 0);
         ui.add(advice, ui.button("Разобрать смену", false, () -> {
@@ -1052,10 +1441,12 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         int goal = object(state, "profile").optInt("earnings_goal");
         setting("Цель выручки", goal > 0 ? money(goal) : "Не задана", () -> navigate(Screen.FILTERS));
         setting("Симулятор", "", () -> navigate(Screen.SHIFT));
+        setting("История и журнал", "", () -> navigate(Screen.RECORDS));
         heading("Приложение", 20);
         String theme = preferences.getString("theme", "light");
         setting("Оформление", "system".equals(theme) ? "Как в системе" : dark ? "Тёмное" : "Светлое", this::themeDialog);
-        setting("Сервер", "", this::serverDialog);
+        setting("Источник смены", api.isLocal() ? "На устройстве" : "Сервер", this::serverDialog);
+        if (api.isLocal()) setting("Ключ карты 2ГИС", api.hasMapKey() ? "Подключён" : "Добавить", this::mapKeyDialog);
     }
 
     private void showFilters() {
@@ -1099,14 +1490,89 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             if (!sound) voice.stopSpeaking();
             updateContent(true);
         });
+        if (voice.supportsLocalVoice()) {
+            setting("Голос помощника", preferences.getInt("voice_speaker", 0) == 1 ? "Мужской" : "Женский", this::voiceDialog);
+            setting("Послушать голос", "", voice::previewVoice);
+            setting("Активация по слову «Копилот»", wakeEnabled ? "Вкл." : "Выкл.", this::toggleWake);
+            ui.add(body, ui.text("Микрофон ждёт слово «Копилот», пока приложение открыто.", 14, ui.muted, false), 8);
+        }
+        if (api.isLocal()) setting("GigaChat", api.hasAssistantKey() ? "Ключ сохранён" : "Подключить", this::assistantKeyDialog);
         setting("Доступ к микрофону", checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                ? "Разрешён" : "Проверить", this::toggleMic);
+                ? "Разрешён" : "Проверить", () -> {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) toggleMic();
+        });
         JSONObject diag = object(state, "diagnostics");
-        if (array(diag, "stt").length() == 0) ui.add(body, ui.text("Сервер распознавания недоступен.", 14, ui.muted, false), 12);
+        if (!voice.supportsLocalVoice() && array(diag, "stt").length() == 0)
+            ui.add(body, ui.text("Сервер распознавания недоступен.", 14, ui.muted, false), 12);
         setting("Модель помощника", "Проверить", () -> request(DriveApi::model, status -> {
             String model = status.optString("model", "");
             notifyResult("ready".equals(status.optString("status")) && !model.isEmpty() ? model : "Доступны стандартные команды.");
         }, false));
+    }
+
+    private void voiceDialog() {
+        dialog().setTitle("Голос помощника").setSingleChoiceItems(new String[]{"Женский", "Мужской"},
+                preferences.getInt("voice_speaker", 0), (d, selected) -> {
+                    preferences.edit().putInt("voice_speaker", selected).apply();
+                    voice.setSpeaker(selected);
+                    d.dismiss();
+                    updateContent(true);
+                }).setNegativeButton("Закрыть", null).show();
+    }
+
+    private void assistantKeyDialog() {
+        EditText entry = new EditText(this);
+        entry.setSingleLine(true);
+        entry.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        entry.setHint("Ключ авторизации");
+        entry.setTypeface(ui.regularFont());
+        LinearLayout fields = ui.column();
+        ui.pad(fields, 18);
+        ui.add(fields, entry, 0);
+        AlertDialog.Builder options = dialog().setTitle("GigaChat").setView(fields)
+                .setNegativeButton("Отмена", null).setPositiveButton("Сохранить", null);
+        if (api.hasAssistantKey()) options.setNeutralButton("Удалить ключ", (dialog, which) -> saveAssistantKey(""));
+        AlertDialog prompt = options.create();
+        prompt.setOnShowListener(event -> prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
+            String key = entry.getText().toString().replaceAll("[\\s\u00a0]+", "");
+            if (key.isEmpty()) { entry.setError("Вставьте ключ авторизации"); return; }
+            int middle = key.length() / 2;
+            if (key.length() % 2 == 0 && key.substring(0, middle).equals(key.substring(middle))) key = key.substring(0, middle);
+            prompt.dismiss();
+            saveAssistantKey(key);
+        }));
+        prompt.show();
+    }
+
+    private void saveAssistantKey(String key) {
+        request(client -> { client.setAssistantKey(key); return client.state(); }, projection -> {
+            applyState(projection);
+            updateContent(true);
+        }, true);
+    }
+
+    private void toggleWake() {
+        if (!wakeEnabled && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, WAKE_PERMISSION);
+        } else setWake(!wakeEnabled);
+    }
+
+    private void setWake(boolean enabled) {
+        wakeEnabled = enabled;
+        preferences.edit().putBoolean("wake_enabled", enabled).apply();
+        voice.stop();
+        armWake();
+        updateContent(true);
+    }
+
+    private void armWake() {
+        if (wakeEnabled && foreground && state != null && voice.supportsLocalVoice() &&
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) voice.startWake(false);
+    }
+
+    private void startMic() {
+        if (wakeEnabled && voice.supportsLocalVoice()) voice.startWake(true);
+        else voice.start();
     }
 
     private void showShift() {
@@ -1142,21 +1608,28 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     private void toggleMic() {
         if (voiceState == DriverVoice.State.SPEAKING) {
             voice.stopSpeaking();
-            if (voice.isListening()) return;
+            if (voice.isListening()) {
+                if (voiceState == DriverVoice.State.WAITING_WAKE) startMic();
+                return;
+            }
+        } else if (voiceState == DriverVoice.State.WAITING_WAKE) {
+            startMic();
+            return;
         } else if (voice.isListening() || voiceState == DriverVoice.State.STARTING) {
-            voice.stop();
+            if (wakeEnabled) voice.returnToWake();
+            else voice.stop();
             if ("Слушаю".equals(captionTitle)) caption = "";
             updateVoiceView();
             return;
         }
         if (state == null) { onVoiceError("Дождитесь подключения к смене."); return; }
-        if (array(object(state, "diagnostics"), "stt").length() == 0) {
+        if (!voice.supportsLocalVoice() && array(object(state, "diagnostics"), "stt").length() == 0) {
             onVoiceError("Распознавание на сервере недоступно.");
             return;
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, MIC_PERMISSION);
-        } else voice.start();
+        } else startMic();
     }
 
     @Override public void onVoiceState(DriverVoice.State stage) {
@@ -1183,13 +1656,14 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
 
     private void updateVoiceView() {
         if (captionRow == null || micButton == null) return;
-        boolean showMic = screen == Screen.BID || screen == Screen.ASSISTANT || screen == Screen.VOICE ||
+        boolean showMic = screen == Screen.LIVE || screen == Screen.BID || screen == Screen.ASSISTANT || screen == Screen.VOICE ||
                 voiceState != DriverVoice.State.IDLE;
         micButton.setVisibility(showMic ? View.VISIBLE : View.GONE);
         if (showMic) {
             String button;
             switch (voiceState) {
                 case STARTING: button = "Подключаю микрофон…"; break;
+                case WAITING_WAKE: button = "Жду «Копилот»"; break;
                 case LISTENING: button = "Микрофон включён"; break;
                 case CAPTURING: button = "Слышу вас"; break;
                 case TRANSCRIBING: button = "Распознаю команду…"; break;
@@ -1202,13 +1676,16 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
                 micButton.setSelected(active);
                 ui.enter(micIcon);
             }
-            micButton.setContentDescription(voiceState == DriverVoice.State.SPEAKING ? "Прервать ответ" :
-                    voiceState != DriverVoice.State.IDLE ? "Выключить микрофон. " + button : "Включить микрофон");
+            if (voiceState == DriverVoice.State.SPEAKING) micButton.setContentDescription("Прервать ответ");
+            else if (voiceState == DriverVoice.State.WAITING_WAKE) micButton.setContentDescription("Жду слово «Копилот». Нажмите, чтобы сказать команду");
+            else if (voiceState != DriverVoice.State.IDLE) micButton.setContentDescription(wakeEnabled ? "Вернуться к ожиданию слова" : "Выключить микрофон. " + button);
+            else micButton.setContentDescription("Включить микрофон");
         }
         String label = captionTitle, text = caption;
         if (text.isEmpty()) {
             label = "Субтитры";
             switch (voiceState) {
+                case WAITING_WAKE: label = "Помощник"; text = "Скажите «Копилот»"; break;
                 case LISTENING: text = "Слушаю…"; break;
                 case CAPTURING: text = "Слышу вас…"; break;
                 case TRANSCRIBING: text = "Распознаю речь…"; break;
@@ -1261,9 +1738,10 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code, names, results);
-        if (code == MIC_PERMISSION) {
+        if (code == MIC_PERMISSION || code == WAKE_PERMISSION) {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                if (foreground) voice.start();
+                if (code == WAKE_PERMISSION) setWake(true);
+                else if (foreground) startMic();
                 else resumeMic = true;
             }
             else {
@@ -1351,7 +1829,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
                 voice.stopSpeaking();
                 applyState(changed);
                 updateVoiceView();
-                navigate(Screen.ORDERS);
+                navigate(Screen.LIVE);
             }, true);
         }).setNegativeButton("Закрыть", null).show();
     }
@@ -1376,22 +1854,54 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         url.setSingleLine(true);
         url.setTypeface(ui.regularFont());
-        url.setText(api.baseUrl());
+        if (api.isLocal()) url.setHint("https://ваш-сервер");
+        else url.setText(api.baseUrl());
         LinearLayout layout = ui.column();
         ui.pad(layout, 18);
         ui.add(layout, url, 0);
-        AlertDialog dialog = dialog().setTitle("Адрес сервера").setView(layout)
-                .setNegativeButton("Отмена", null).setPositiveButton("Подключиться", null).create();
+        AlertDialog.Builder options = dialog().setTitle("Свой сервер").setView(layout)
+                .setNegativeButton("Отмена", null).setPositiveButton("Подключиться", null);
+        if (getApplication() instanceof DriveApi.DeviceProvider && !api.isLocal()) {
+            options.setNeutralButton("На устройстве", (d, which) -> {
+                preferences.edit().putBoolean("offline_server_enabled", false).apply();
+                navigate(Screen.LIVE);
+                openServer(null);
+            });
+        }
+        AlertDialog dialog = options.create();
         dialog.setOnShowListener(event -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
             try {
                 String address = new DriveApi(url.getText().toString().trim()).baseUrl();
-                preferences.edit().putString("server", address).apply();
+                preferences.edit().putString("server", address).putBoolean("offline_server_enabled", true).apply();
                 dialog.dismiss();
-                navigate(Screen.ORDERS);
+                navigate(Screen.LIVE);
                 openServer(address);
             } catch (IllegalArgumentException invalid) { url.setError("Введите корректный HTTPS-адрес."); }
         }));
         dialog.show();
+    }
+
+    private void mapKeyDialog() {
+        EditText key = new EditText(this);
+        key.setSingleLine(true);
+        key.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        key.setHint("Ключ Raster Tiles API");
+        LinearLayout fields = ui.column();
+        ui.pad(fields, 18);
+        ui.add(fields, ui.text("Ключ хранится на этом устройстве. Для карты 2ГИС нужен интернет.", 14, ui.muted, false), 0);
+        ui.add(fields, key, 7);
+        dialog().setTitle("Карта 2ГИС").setView(fields).setNegativeButton("Отмена", null)
+                .setNeutralButton("Отключить", (d, which) -> { api.setMapKey(""); updateContent(true); refresh(); })
+                .setPositiveButton("Сохранить", (d, which) -> {
+                    String value = key.getText().toString().trim();
+                    if (value.length() > 128 || !value.matches("[A-Za-z0-9_-]+")) {
+                        notifyError("Введите ключ Raster Tiles API.");
+                        return;
+                    }
+                    api.setMapKey(value);
+                    updateContent(true);
+                    refresh();
+                }).show();
     }
 
     private void notifyResult(String value) {
@@ -1413,9 +1923,11 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             case ORDER: navigate(orderBack); break;
             case FILTERS:
             case VOICE:
+            case RECORDS:
             case SHIFT: navigate(Screen.SETTINGS); break;
-            case ORDERS: super.onBackPressed(); break;
-            default: navigate(Screen.ORDERS);
+            case SETTINGS: navigate(Screen.PROFILE); break;
+            case LIVE: super.onBackPressed(); break;
+            default: navigate(Screen.LIVE);
         }
     }
 

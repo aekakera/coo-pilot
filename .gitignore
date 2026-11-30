@@ -1,6 +1,8 @@
 .venv/
 .tools/
 .runtime/
+/android/build/
+/android/.gradle/
 __pycache__/
 .pytest_cache/
 *.py[cod]

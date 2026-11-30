@@ -4,12 +4,16 @@ import asyncio
 import json
 import os
 import re
+import struct
 from collections import OrderedDict
 from contextlib import asynccontextmanager, suppress
 from datetime import date
 from pathlib import Path
 from threading import RLock
 from typing import Literal
+from urllib.error import URLError
+from urllib.parse import urlencode
+from urllib.request import Request as TileRequest, urlopen
 from uuid import uuid4
 
 from dotenv import load_dotenv
@@ -20,7 +24,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import ai, analytics
-from .commands import normalize_command, parse_command
+from .commands import parse_command
 from .data import ROOT, DatasetError, Store
 from .rules import Rules
 from .simulator import Replay, real_time
@@ -30,6 +34,7 @@ COOKIE = "drive_session"
 MAX_UPLOAD = 256_000_000
 DIST = ROOT / "frontend" / "dist"
 DEFAULT_DEMO_SHIFT = "102"
+RASTER_TILE_LIMIT = 512 * 1024
 
 
 def store_path():
@@ -91,8 +96,19 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
     async def lifespan(app):
         app.state.store = Store(location or store_path())
         app.state.store.import_data(ROOT / "data" / "demo", "Демонстрационная смена", demo=True)
+        dataset = "" if demo_only else os.getenv("DRIVE_CASE_DATASET", "").strip()
+        shift_id = "" if demo_only else os.getenv("DRIVE_CASE_SHIFT", "").strip()
+        if bool(dataset) != bool(shift_id):
+            raise RuntimeError("DRIVE_CASE_DATASET and DRIVE_CASE_SHIFT must be set together.")
+        app.state.initial_shift = app.state.store.select_shift(
+            dataset or "demo", shift_id or DEFAULT_DEMO_SHIFT,
+        )
+        app.state.raster_key = os.getenv("DRIVE_2GIS_RASTER_KEY", "").strip()
         app.state.rules = Rules()
-        app.state.diagnostics = ai.provider_status() | {"demo_only": demo_only}
+        app.state.diagnostics = ai.provider_status() | {
+            "demo_only": demo_only,
+            "map_provider": "2gis" if app.state.raster_key else "osm",
+        }
         warmup = asyncio.create_task(ai.prewarm())
         try:
             yield
@@ -112,8 +128,7 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
             response.set_cookie(COOKIE, key, httponly=True, samesite="strict", max_age=2592000,
                                 secure=request.url.scheme == "https")
         if key not in sessions:
-            shift = app.state.store.select_shift("demo", DEFAULT_DEMO_SHIFT)
-            sessions[key] = Replay(app.state.store, app.state.rules, key, shift)
+            sessions[key] = Replay(app.state.store, app.state.rules, key, app.state.initial_shift)
             if demo_only and len(sessions) > 128:
                 sessions.popitem(last=False)
         elif demo_only:
@@ -130,6 +145,24 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
     @app.get("/api/model")
     async def model_connection():
         return await ai.model_connection()
+
+    @app.get("/api/map/tiles/{zoom}/{x}/{y}.png", include_in_schema=False)
+    def map_tile(zoom: int, x: int, y: int):
+        key = app.state.raster_key
+        if not key or not (2 <= zoom <= 19 and 0 <= x < 2**zoom and 0 <= y < 2**zoom):
+            raise HTTPException(404, "Тайл карты недоступен.")
+        query = urlencode({"key": key})
+        url = f"https://tile0.maps.2gis.com/v2/tiles/online_sd/{zoom}/{x}/{y}.png?{query}"
+        try:
+            req = TileRequest(url, headers={"User-Agent": "DriveCopilot/1.0"})
+            with urlopen(req, timeout=6) as tile:
+                image = tile.read(RASTER_TILE_LIMIT + 1)
+            if (len(image) > RASTER_TILE_LIMIT or image[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+                    or image[16:24] != struct.pack(">II", 256, 256)):
+                raise ValueError("Invalid raster tile")
+        except (URLError, OSError, ValueError):
+            raise HTTPException(502, "2ГИС не загрузил карту.") from None
+        return Response(image, media_type="image/png", headers={"Cache-Control": "private, max-age=300"})
 
     @app.get("/api/state")
     def state(request: Request, response: Response):
@@ -215,27 +248,41 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
         if not text:
             raise HTTPException(422, "Введите команду.")
         driver_end = validate_real(cmd.real_ts)
+        connected = ai.general_questions_available()
         with lock:
             replay = replay_for(request, response)
             intent = parse_command(text)
-            if intent:
+            demo = replay.shift["demo"]
+            if intent and (not connected or not demo):
                 return replay.command(intent, text, cmd.order_id, driver_end) | {"source": "rules"}
-            if driver_end and (re.search(r"\b(?:не сказал[аи]?|не (?:по)?ставь?)\b", normalize_command(text))
-                               or len(text.split()) == 1 and not ai.general_questions_available()):
+            if not connected:
                 return replay.command(None, text, cmd.order_id, driver_end) | {"source": "unrecognized"}
             run_id = replay.run_id
-            context = replay.command_context()
+            replay.tick()
             focus = replay.command_order()
             original_id = focus["order_id"] if focus else None
-        intent = await ai.resolve_command(text, context)
-        general_answer = await ai.answer_question(text) if intent is None else None
+        answer = None
+        if intent is None:
+            intent, answer = await ai.assistant_message(text, read_shift=True)
         with lock:
             current = sessions.get(replay.session_id)
             if current is None or current.run_id != run_id:
                 raise HTTPException(409, "Смена изменилась во время обработки команды.")
-            order_id = cmd.order_id or (intent or {}).get("order_id") or original_id
-            return replay.command(intent, text, order_id, driver_end, focus_locked=True, general_answer=general_answer) | {
-                "source": "model" if intent or general_answer else "unrecognized",
+            order_id = cmd.order_id or original_id
+            if intent is None:
+                return replay.command(None, text, order_id, driver_end, focus_locked=True, general_answer=(
+                    answer or "GigaChat сейчас недоступен. Повторите вопрос или выберите команду в приложении."
+                )) | {"source": "gigachat" if answer else "unavailable"}
+            if not demo:
+                return replay.command(intent, text, order_id, driver_end, focus_locked=True) | {"source": "rules"}
+            confirmed, order, linked = replay.command(intent, text, order_id, driver_end, focus_locked=True, defer_reply=True)
+        spoken = await ai.confirmed_reply(intent["action"], confirmed)
+        with lock:
+            current = sessions.get(replay.session_id)
+            if current is None or current.run_id != run_id:
+                raise HTTPException(409, "Смена изменилась во время обработки команды.")
+            return replay.reply_to_command(spoken or confirmed, order, linked, driver_end) | {
+                "source": "gigachat" if spoken else "rules",
             }
 
     @app.post("/api/speech/{speech_id}/check")
@@ -319,9 +366,18 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
             return
 
     if DIST.is_dir():
+        @app.get("/", include_in_schema=False)
         @app.get("/app", include_in_schema=False)
+        @app.get("/app/", include_in_schema=False)
         def mobile_app():
-            return FileResponse(DIST / "index.html")
+            return FileResponse(DIST / "index.html", headers={"Cache-Control": "no-cache"})
+
+        @app.get("/sw.js", include_in_schema=False)
+        def service_worker():
+            path = DIST / "sw.js"
+            if not path.is_file():
+                raise HTTPException(404)
+            return FileResponse(path, media_type="application/javascript", headers={"Cache-Control": "no-cache"})
 
         app.mount("/", StaticFiles(directory=DIST, html=True), name="frontend")
     return app

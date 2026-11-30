@@ -34,6 +34,24 @@ def test_protected_preview_still_requires_code(tmp_path):
         assert client.get("/api/state").status_code == 200
 
 
+def test_connected_demo_keeps_simulator_result_when_gigachat_cannot_confirm(tmp_path, monkeypatch):
+    async def wrong_confirmation(action, result):
+        assert action == "accept"
+        assert result == "Ставка 540 рублей записана."
+        return None
+
+    monkeypatch.setenv("GIGACHAT_AUTH_KEY", "test-only")
+    monkeypatch.setattr(ai, "confirmed_reply", wrong_confirmation)
+    preview = DemoAccess(create_app(tmp_path / "test.sqlite", demo_only=True), code=None)
+    with TestClient(preview, base_url="https://demo.test") as client:
+        client.get("/api/state")
+        reply = client.post("/api/command", json={"text": "Бери"}).json()
+        assert reply["source"] == "rules"
+        assert reply["speech"]["text"] == reply["text"] == "Ставка 540 рублей записана."
+        state = client.get("/api/state").json()
+        assert sum(order["decision"] == "bid" for order in state["orders"]) == 1
+
+
 def test_public_preview_only_speaks_a_pending_reply_from_its_session(tmp_path, monkeypatch):
     async def synthesize(text, lang="ru"):
         assert lang == "ru"

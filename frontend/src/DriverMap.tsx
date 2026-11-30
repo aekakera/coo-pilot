@@ -29,20 +29,22 @@ function pin(layer: L.LayerGroup, location: Point, text: string, color: string) 
     .bindTooltip(label(text)).addTo(layer)
 }
 
-export function DriverMap({ state, order, compact = false }: { state: State; order?: Order | null; compact?: boolean }) {
-  return <MapPanel key={state.shift.dataset + ':' + state.shift.shift_id} demand={state.demand} order={order} compact={compact}
-    autoRoute={!!state.shift.demo} selectedZone={state.cockpit?.zone?.zone} orders={state.orders}/>
+export function DriverMap({ state, order, compact = false, overviewOnly = false }: { state: State; order?: Order | null; compact?: boolean; overviewOnly?: boolean }) {
+  const has2Gis = state.diagnostics.map_provider === '2gis'
+  return <MapPanel key={state.shift.dataset + ':' + state.shift.shift_id + ':' + has2Gis} demand={state.demand} order={order} compact={compact} has2Gis={has2Gis}
+    overviewOnly={overviewOnly} autoRoute={!!state.shift.demo} selectedZone={state.cockpit?.zone?.zone} orders={state.orders}/>
 }
 
-function MapPanel({ demand, order, compact, autoRoute, selectedZone, orders }: {
-  demand: State['demand']; order?: Order | null; compact: boolean; autoRoute: boolean; selectedZone?: string; orders: Order[];
+function MapPanel({ demand, order, compact, autoRoute, selectedZone, orders, has2Gis, overviewOnly }: {
+  demand: State['demand']; order?: Order | null; compact: boolean; autoRoute: boolean; selectedZone?: string; orders: Order[]; has2Gis: boolean; overviewOnly: boolean;
 }) {
   const container = useRef<HTMLDivElement>(null)
+  const locationPrompt = useRef<HTMLDialogElement>(null)
   const map = useRef<L.Map | null>(null)
   const request = useRef<AbortController | null>(null)
   const gpsWatch = useRef<number | null>(null)
   const centerGps = useRef(false)
-  const [expanded, setExpanded] = useState(!compact)
+  const [expanded, setExpanded] = useState(!compact && !overviewOnly)
   const [manual, setManual] = useState<{ start: Point | null; end: Point | null } | null>(null)
   const [gps, setGps] = useState<Point | null>(null)
   const [gpsPending, setGpsPending] = useState(false)
@@ -76,8 +78,13 @@ function MapPanel({ demand, order, compact, autoRoute, selectedZone, orders }: {
       .setView(initial.current, 13)
     map.current = instance
     L.control.attribution({ prefix: false }).addTo(instance)
+    if (overviewOnly) instance.attributionControl?.setPosition('bottomleft')
     L.control.zoom({position:'topright', zoomInTitle:'Приблизить', zoomOutTitle:'Отдалить'}).addTo(instance)
-    L.tileLayer(tileUrl, { attribution, maxZoom: 19, referrerPolicy: 'strict-origin-when-cross-origin' })
+    const source = has2Gis ? '/api/map/tiles/{z}/{x}/{y}.png' : tileUrl
+    L.tileLayer(source, {
+      attribution: has2Gis ? '&copy; 2ГИС' : attribution, maxZoom: 19, minZoom: 2,
+      referrerPolicy: 'strict-origin-when-cross-origin',
+    })
       .on('tileerror', () => setTileError(true)).on('tileload', () => setTileError(false)).addTo(instance)
     const observer = new ResizeObserver(() => {
       if (map.current === instance) instance.invalidateSize({ pan: false })
@@ -91,7 +98,14 @@ function MapPanel({ demand, order, compact, autoRoute, selectedZone, orders }: {
       request.current?.abort()
       if (gpsWatch.current !== null) navigator.geolocation.clearWatch(gpsWatch.current)
     }
-  }, [])
+  }, [has2Gis, overviewOnly])
+
+  useEffect(() => {
+    const dialog = locationPrompt.current
+    if (overviewOnly && dialog && !localStorage.getItem('copilot-location-explained') && !dialog.open) {
+      dialog.showModal()
+    }
+  }, [overviewOnly])
 
   useEffect(() => {
     const instance = map.current
@@ -174,6 +188,11 @@ function MapPanel({ demand, order, compact, autoRoute, selectedZone, orders }: {
     }, { enableHighAccuracy:true, timeout:12000, maximumAge:10000 })
   }
 
+  function dismissLocation() {
+    localStorage.setItem('copilot-location-explained', '1')
+    locationPrompt.current?.close()
+  }
+
   function pick(field: 'start' | 'end') {
     const center = map.current?.getCenter()
     if (center) setManual({ start, end, [field]: [center.lat, center.lng] })
@@ -223,9 +242,9 @@ function MapPanel({ demand, order, compact, autoRoute, selectedZone, orders }: {
     return () => window.clearTimeout(timer)
   }, [expanded, autoRoute, hasManualPoints, routePath, routeTooShort, buildRoute])
 
-  return <section aria-label="Рабочая карта" className={'driver-map ' + (expanded ? 'map-expanded' : 'map-compact')}>
+  return <section aria-label="Рабочая карта" className={'driver-map ' + (overviewOnly ? 'map-live' : expanded ? 'map-expanded' : 'map-compact')}>
     <div className="map-stage">
-      <div ref={container} className="map-canvas" aria-label="Интерактивная карта OpenStreetMap"/>
+      <div ref={container} className="map-canvas" aria-label={has2Gis ? 'Интерактивная карта 2ГИС' : 'Интерактивная карта OpenStreetMap'}/>
       {!expanded && initialView && <span className="map-overview">Якутск · обзор</span>}
       {expanded && <span aria-hidden="true" className="map-crosshair"/>}
       <button type="button" className="map-location" onClick={locate} aria-label="Моё местоположение" disabled={gpsPending}><Icon name="pin" size={20}/></button>
@@ -233,6 +252,15 @@ function MapPanel({ demand, order, compact, autoRoute, selectedZone, orders }: {
     </div>
     {tileError && <p className="map-message" role="status">Подложка карты недоступна. Проверьте интернет.</p>}
     {error && <p className="map-message" role="alert">{error}</p>}
+    {overviewOnly && <dialog ref={locationPrompt} className="map-location-dialog" aria-labelledby="map-location-title"
+      onCancel={dismissLocation}>
+      <span className="map-location-badge" aria-hidden="true"><Icon name="pin" size={25}/></span>
+      <small>Точная геолокация</small>
+      <h2 id="map-location-title">Получайте заказы рядом</h2>
+      <p>Разрешите доступ, чтобы показать ваше положение и маршрут подачи, когда у заказа есть координаты.</p>
+      <button className="driver-cta" onClick={() => { dismissLocation(); locate() }}>Разрешить геолокацию</button>
+      <button className="map-location-later" onClick={dismissLocation}>Не сейчас</button>
+    </dialog>}
     {expanded && <div className="map-details">
       <div className="map-heading"><strong>{manual ? 'Свой маршрут' : start || end ? 'Маршрут заказа' : 'Свой маршрут'}</strong><span>{road ? 'OSRM' : initialView ? 'Обзор Якутска' : 'Автомобиль'}</span></div>
       {!(start && end) && <p>Совместите перекрестие с точкой на карте и выберите начало или конец.</p>}

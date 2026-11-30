@@ -102,7 +102,7 @@ export interface State {
     mean_words: number | null
     median_voice_ms: number | null
   }
-  diagnostics: {demo_only?: boolean; llm: string[]; stt: string[]; languages: string[]; tts?: string[]}
+  diagnostics: {demo_only?: boolean; llm: string[]; stt: string[]; languages: string[]; tts?: string[]; map_provider?: '2gis' | 'osm'}
   speech: Speech[]
   muted_until: string | null
 }

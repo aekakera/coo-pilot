@@ -40,27 +40,36 @@ final class NativeMapNetwork {
     private static boolean cacheInitialized;
     private static long nextRoute;
 
-    static Bitmap cachedTile(String key) { return tiles.get(key); }
+    static Bitmap cachedTile(DriveApi source, String key) { return tiles.get(tileCacheKey(source, key)); }
 
-    static Bitmap loadTile(Context context, String key) throws IOException {
-        Bitmap existing = tiles.get(key);
+    static Bitmap loadTile(Context context, DriveApi source, String key) throws IOException {
+        String cacheKey = tileCacheKey(source, key);
+        Bitmap existing = tiles.get(cacheKey);
         if (existing != null) return existing;
+        byte[] image = source == null ? osmTile(context, key) : source.mapTile(key);
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(image, 0, image.length, options);
+        if (options.outWidth != 256 || options.outHeight != 256) throw new IOException("Unexpected tile dimensions");
+        options.inJustDecodeBounds = false;
+        Bitmap bitmap = BitmapFactory.decodeByteArray(image, 0, image.length, options);
+        if (bitmap == null) throw new IOException("Invalid tile");
+        tiles.put(cacheKey, bitmap);
+        return bitmap;
+    }
+
+    private static byte[] osmTile(Context context, String key) throws IOException {
         installCache(context);
         HttpURLConnection connection = connect(TILES + "/" + key + ".png", true);
         try {
-            byte[] image = read(connection, 2_000_000);
-            BitmapFactory.Options options = new BitmapFactory.Options();
-            options.inJustDecodeBounds = true;
-            BitmapFactory.decodeByteArray(image, 0, image.length, options);
-            if (options.outWidth != 256 || options.outHeight != 256) throw new IOException("Unexpected tile dimensions");
-            options.inJustDecodeBounds = false;
-            Bitmap bitmap = BitmapFactory.decodeByteArray(image, 0, image.length, options);
-            if (bitmap == null) throw new IOException("Invalid tile");
-            tiles.put(key, bitmap);
-            return bitmap;
+            return read(connection, 2_000_000);
         } finally {
             connection.disconnect();
         }
+    }
+
+    private static String tileCacheKey(DriveApi source, String key) {
+        return (source == null ? "osm" : "2gis@" + source.baseUrl()) + "/" + key;
     }
 
     private static synchronized void installCache(Context context) {

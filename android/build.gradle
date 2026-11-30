@@ -1,0 +1,61 @@
+plugins {
+    id 'com.android.application' version '9.4.1'
+    id 'com.chaquo.python' version '17.2.0'
+}
+
+def stage = layout.projectDirectory.dir('../.runtime/android-offline/stage')
+layout.buildDirectory = layout.projectDirectory.dir('../.runtime/android-offline/build')
+
+android {
+    namespace 'ru.drivecopilot.mobile'
+    compileSdkVersion 'android-37.0'
+    defaultConfig {
+        applicationId 'ru.drivecopilot.mobile'
+        minSdk 26
+        targetSdk 35
+        versionCode 11
+        versionName '4.3'
+        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+    }
+    sourceSets.main {
+        manifest.srcFile stage.file('AndroidManifest.xml')
+        java.srcDirs = ['src', 'offline/java']
+        res.srcDirs = ['res', stage.dir('res')]
+        assets.srcDirs = [stage.dir('assets')]
+    }
+    buildTypes {
+        release { minifyEnabled false }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version = '3.13'
+        buildPython(rootProject.file('../.venv/Scripts/python.exe').absolutePath)
+        pyc { src = false }
+        pip {
+            // Install the runtime dependencies explicitly. num2words uses docopt only in its CLI.
+            options '--no-deps'
+            install 'num2words==0.5.14'
+            install 'httpx==0.29.0'
+            install 'httpcore==1.0.9'
+            install 'h11==0.16.0'
+            install 'anyio==4.16.0'
+            install 'certifi==2026.11.20'
+            install 'idna==3.20'
+            install 'typing-extensions==4.16.0'
+        }
+    }
+    sourceSets {
+        getByName('main') { srcDir(stage.dir('python')) }
+    }
+}
+
+dependencies {
+    implementation 'com.alphacephei:vosk-android:0.3.75'
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.24.3'
+}

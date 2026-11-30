@@ -8,14 +8,16 @@
   flex-direction: column;
   padding-top: env(safe-area-inset-top);
 }
-.driver-header { padding: 9px 16px 6px; display: flex; gap: 8px; align-items: center; min-height: 59px; background: var(--surface) }
+.driver-header { padding: 10px 16px 9px; display: flex; gap: 8px; align-items: center; min-height: 63px; background: var(--surface) }
 .driver-header h1 { font: var(--weight-title) clamp(26px, 6.5vw, 32px)/1.1 var(--display-font); letter-spacing: -.028em; flex: 1 }
 .driver-header button, .voice-control button, .typed-command button {
   display: grid; place-items: center; border: 0; background: var(--raised);
   border-radius: 14px; min-height: 44px; min-width: 44px; position: relative;
 }
 .driver-header button i { position: absolute; width: 8px; height: 8px; border-radius: 50%; background: var(--accent-ink); top: 7px; right: 7px; box-shadow: 0 0 0 2px var(--raised) }
+.driver-header .driver-ai-shortcut { display: inline-flex; gap: 6px; align-items: center; padding-inline: 11px; color: var(--accent-ink); background: var(--soft-green); border-radius: 22px; font-size: 13px; font-weight: var(--weight-emphasis) }
 .driver-body { flex: 1; padding: 0 16px 22px; min-width: 0 }
+.view-orders .driver-body, .view-offer .driver-body { padding-top: 9px }
 .driver-summary { display: grid; grid-template-columns: minmax(0,1fr) auto; background: var(--surface); border-bottom: 1px solid var(--quiet-line); margin: 0 -16px; padding: 3px 16px 9px }
 .driver-summary button { background: none; border: 0; display: flex; flex-direction: column; justify-content: center; gap: 3px; align-items: flex-start; padding: 0 3px; min-height: 44px }
 .driver-summary button + button { flex-direction: row; align-items: center; gap: 9px; background: var(--raised); border-radius: 14px; padding: 0 10px }
@@ -26,17 +28,17 @@
 .driver-switch::after { content: ''; display: block; width: 19px; height: 19px; border-radius: 50%; background: var(--muted) }
 [aria-checked=true] > .driver-switch { background: var(--accent); border-color: var(--accent) }
 [aria-checked=true] > .driver-switch::after { transform: translateX(17px); background: var(--on-accent) }
-.feed-map { margin: 0 -16px }
-.feed-map .driver-map { border: 0; border-radius: 0 }
-.feed-map .map-compact .map-canvas { height: 151px }
-.feed-sheet { position: relative; background: var(--background); border-radius: 22px 22px 0 0; margin: -4px -16px 0; padding: 7px 16px 0 }
+.feed-map { margin-bottom: 10px }
+.feed-map .driver-map { border-radius: 24px; overflow: hidden }
+.feed-map .map-compact .map-canvas { height: 160px }
+.feed-sheet { position: relative }
 .driver-caption { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 0 5px }
 .driver-caption h2 { display: flex; align-items: center; gap: 8px }
 .driver-caption h2 span, .driver-caption button { border: 0; border-radius: 12px; color: var(--muted); background: var(--raised); font-size: 12px; font-weight: 650 }
 .driver-caption h2 span { padding: 3px 7px; min-width: 24px; text-align: center }
 .driver-caption button { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 10px }
 .driver-feed { display: grid; gap: 10px }
-.driver-ticket { padding: 13px 14px; border: 1px solid var(--quiet-line); border-radius: 18px; background: var(--surface); text-align: left }
+.driver-ticket { padding: 13px 14px; border: 1px solid var(--quiet-line); border-radius: 23px; background: var(--surface); text-align: left }
 .ticket-price { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px }
 .ticket-price > strong { font-size: 34px; line-height: 1; font-weight: var(--weight-value); letter-spacing: -.028em }
 .ticket-price > span { font-size: 11px; font-weight: 620; color: var(--muted) }
@@ -56,13 +58,36 @@
 .ticket-actions button:first-child, .driver-cta, .offer-choice .driver-cta { color: var(--on-accent); background: var(--accent); border-color: var(--accent); flex: 1 }
 .ticket-actions button:last-child { width: 46px; display: grid; place-items: center; padding: 0 }
 .driver-tabbar {
-  display: grid; grid-template-columns: repeat(4,1fr); position: sticky; bottom: 0; z-index: 6;
-  background: var(--sidebar); border-top: 1px solid var(--quiet-line); padding: 2px 5px max(4px, env(safe-area-inset-bottom));
+  --driver-tab-inset: 6px;
+  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); position: fixed; bottom: max(8px,env(safe-area-inset-bottom)); z-index: 6;
+  left: 50%; transform: translateX(-50%); width: min(440px,calc(100% - 24px)); isolation: isolate;
+  background: var(--sidebar); border: 1px solid var(--quiet-line); border-radius: 26px; box-shadow: 0 8px 28px #151e1729;
+  padding: var(--driver-tab-inset);
 }
-.driver-tabbar button { background: none; border: 0; min-height: 54px; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted); font-weight: 550 }
+.driver-tab-indicator {
+  position: absolute; inset: var(--driver-tab-inset) auto var(--driver-tab-inset) var(--driver-tab-inset);
+  width: calc((100% - 2 * var(--driver-tab-inset)) / 3); border: 1.5px solid var(--accent-ink);
+  background: var(--soft-green); border-radius: 17px; z-index: -1; pointer-events: none;
+  transform: translateX(calc(var(--driver-selected) * 100%)); transition: transform .24s cubic-bezier(.2,.68,.22,1);
+}
+.driver-tabbar > button > span { color: var(--muted) }
+.driver-tabbar button { background: none; border: 1px solid transparent; border-radius: 16px; min-height: 54px; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted); font-weight: 550; transition: background-color .22s ease, border-color .22s ease, color .22s ease }
 .driver-tabbar button > span { width: 51px; height: 29px; display: grid; place-items: center; border-radius: 11px; border: 1px solid transparent }
+.driver-tabbar button:focus-visible { color: var(--accent-ink); border-color: var(--accent-ink) }
+@media (hover: hover) {
+  .driver-tabbar button:hover { color: var(--accent-ink); border-color: var(--accent-ink) }
+}
 .driver-tabbar button[aria-current=page] { color: var(--accent-ink); font-weight: var(--weight-emphasis) }
-.driver-tabbar button[aria-current=page] > span { background: var(--soft-green) }
+.driver-tabbar button[aria-current=page] > span { color: inherit }
+@media (prefers-reduced-motion: reduce) {
+  .driver-tabbar button, .driver-tab-indicator { transition: none }
+}
+@supports (backdrop-filter: blur(12px)) {
+  .driver-tabbar { background: color-mix(in srgb, var(--sidebar) 94%, transparent); backdrop-filter: blur(14px) }
+  @media (prefers-reduced-transparency: reduce) {
+    .driver-tabbar { background: var(--sidebar); backdrop-filter: none }
+  }
+}
 .spoken-card { background: var(--soft-green); border: 1px solid var(--green-line); border-radius: 19px; padding: 17px; margin: 2px 0 12px }
 .spoken-card svg { color: var(--accent-ink); margin-bottom: 9px }
 .driver-app h2 { font: var(--weight-title) 18px/1.25 var(--display-font); letter-spacing: -.02em }
@@ -119,7 +144,11 @@
 .history-totals { display: grid; grid-template-columns: repeat(2,1fr); gap: 16px; padding: 15px; background: var(--surface); border: 1px solid var(--line); border-radius: 17px }
 .history-totals span { font-size: 13px; color: var(--muted) }
 .history-totals strong { display: block; color: var(--ink); font-size: 28px; font-weight: var(--weight-value); letter-spacing: -.028em }
-.export-log { min-height: 46px; color: var(--accent-ink); font-weight: 650 }
+.export-log {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  min-height: 46px; margin-top: 12px; padding: 0 14px; border: 1px solid var(--line);
+  border-radius: 14px; background: var(--surface); color: var(--accent-ink); font-weight: var(--weight-emphasis);
+}
 .mobile-sim { display: grid; gap: 16px }
 .mobile-sim label, .mobile-sim select { display: block; margin: 6px 0; width: 100% }
 .mobile-sim select { min-height: 44px; background-color: var(--raised); border: 1px solid var(--line); border-radius: 12px; padding-left: 10px }
@@ -147,4 +176,62 @@
 @media (max-width: 355px) {
   .feed-map .map-compact .map-canvas { height: 119px }
   .driver-ticket { padding-inline: 11px }
+}
+
+.driver-app { padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
+html:has(.driver-app) { scroll-padding-bottom: calc(82px + env(safe-area-inset-bottom)); }
+.driver-app.view-live { max-width: none; border: 0; padding-bottom: 0; }
+.view-live > .driver-body { position: relative; isolation: isolate; min-height: max(540px,calc(100dvh - env(safe-area-inset-top))); padding: 0; }
+.copilot-map { position: absolute; inset: 0; z-index: -1; }
+.copilot-map :is(.driver-map,.map-stage,.map-canvas) { height: 100%; border: 0; border-radius: 0; }
+.copilot-map .map-overview { display: none; }
+.copilot-map .map-location { top: 72px; right: 16px; bottom: auto; border-radius: 15px; }
+.copilot-map .leaflet-top.leaflet-right { top: 113px; right: 6px; }
+.copilot-map .leaflet-bottom { bottom: 7px; }
+.copilot-map .map-message { position: absolute; left: 16px; top: 65px; z-index: 1; background: var(--surface); border-radius: 10px; }
+.copilot-top { position: absolute; inset: 16px 16px auto; display: flex; align-items: center; justify-content: space-between; pointer-events: none; }
+.copilot-top h1,.copilot-top > span { border-radius: 30px; padding: 10px 15px; box-shadow: 0 7px 24px #151e1722; }
+.copilot-top h1 { margin: 0; background: #1e1e1e; color: #fff; font-size: 20px; line-height: 1; letter-spacing: -.04em; }
+.copilot-top > span { background: var(--surface); display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.copilot-shift { position: absolute; bottom: max(89px,calc(78px + env(safe-area-inset-bottom))); right: clamp(16px,9vw,128px); width: min(516px,calc(100% - 32px)); padding: 11px 22px 19px; border-radius: 28px; background: var(--surface); box-shadow: 0 12px 36px #151e1719; }
+.copilot-handle { width: 42px; height: 4px; border-radius: 4px; background: var(--line); margin: 0 auto 16px; }
+.driver-app .copilot-shift h2 { font-size: clamp(24px,4vw,32px); margin: 0; letter-spacing: -.04em; }
+.copilot-shift p,.copilot-orders-note,.copilot-orders-empty p,.copilot-profile p { color: var(--muted); font-size: 14px; line-height: 1.45; }
+.copilot-shift p { margin: 6px 0 14px; }
+.copilot-shift > button,.copilot-orders-empty > button,.copilot-profile > .driver-cta { width: 100%; min-height: 50px; border: 0; border-radius: 16px; font: inherit; font-weight: var(--weight-emphasis); }
+.copilot-stop { background: var(--raised); color: var(--ink); }
+.copilot-shortcuts { display: grid; grid-template-columns: minmax(0,2fr) minmax(0,1fr); gap: 9px; margin-top: 11px; }
+.copilot-shortcuts button { border: 0; background: var(--raised); border-radius: 15px; min-height: 61px; text-align: left; padding: 9px 12px; color: var(--ink); }
+.copilot-shortcuts button:last-child { background: var(--soft-green); color: var(--accent-ink); }
+.copilot-shortcuts strong { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.copilot-shortcuts small,.copilot-source { font-size: 11px; color: var(--muted); }
+.copilot-shortcuts small { display: block; margin-top: 5px; }
+.copilot-source { display: block; margin-top: 12px; }
+.copilot-voice { position: fixed; z-index: 5; right: max(14px,env(safe-area-inset-right)); bottom: calc(91px + env(safe-area-inset-bottom)); width: 53px; height: 53px; border: 0; border-radius: 17px; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; box-shadow: 0 8px 25px #14641430; }
+.view-live .copilot-voice { bottom: calc(100px + env(safe-area-inset-bottom)); }
+.copilot-orders-empty { background: var(--raised); border-radius: 22px; padding: 21px; margin-top: 22px; text-align: center; }
+.driver-app:is(.view-my-orders,.view-profile) { background: var(--surface); }
+.copilot-orders-empty .assistant-symbol { margin: 0 auto 16px; }
+.copilot-orders-empty p { max-width: 270px; margin: 8px auto 17px; }
+.copilot-profile { display: grid; gap: 10px; }
+.copilot-profile h2 { font-size: 13px; margin: 10px 0; color: var(--muted); }
+.copilot-profile label { display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
+.copilot-profile input { width: 100%; border: 1px solid transparent; border-radius: 15px; min-height: 50px; padding: 0 14px; background: var(--raised); color: var(--ink); font: inherit; font-size: 16px; }
+.copilot-profile input:focus-visible { border-color: var(--accent-ink); }
+.copilot-profile > .driver-cta { margin-top: 8px; }
+.map-location-dialog { border: 0; border-radius: 27px; width: min(430px,calc(100% - 32px)); padding: 24px; background: var(--surface); color: var(--ink); text-align: center; box-shadow: 0 15px 46px #1e1e1e36; }
+.map-location-dialog::backdrop { background: #1e1e1e5c; backdrop-filter: blur(7px); }
+.map-location-badge { display: grid; place-items: center; width: 51px; height: 51px; margin: 0 auto 15px; border-radius: 17px; background: var(--soft-green); color: var(--accent-ink); }
+.map-location-dialog small { font-size: 11px; text-transform: uppercase; color: var(--muted); letter-spacing: .035em; }
+.driver-app .map-location-dialog h2 { margin: 8px 0; font-size: 24px; }
+.map-location-dialog p { margin: 9px auto 16px; max-width: 330px; line-height: 1.45; font-size: 14px; }
+.map-location-dialog button { display: block; width: 100%; min-height: 48px; border: 0; border-radius: 15px; font: inherit; }
+.map-location-later { color: var(--muted); background: transparent; margin-top: 3px; }
+.view-assistant .assistant-dock { bottom: calc(76px + env(safe-area-inset-bottom)); }
+@media(min-width:741px) {
+  .copilot-shift { width: min(560px,calc(100% - 32px)); }
+}
+@media(max-width:740px) {
+  .copilot-shift { right: 12px; width: calc(100% - 24px); padding: 10px 14px 14px; }
+  .view-live .copilot-voice { bottom: calc(318px + env(safe-area-inset-bottom)); }
 }

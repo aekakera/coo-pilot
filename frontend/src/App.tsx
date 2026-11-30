@@ -19,7 +19,7 @@ const pages = [
   { id: 'demand', label: 'Аналитика спроса', icon: 'chart' },
   { id: 'assistant', label: 'Помощник', icon: 'mic' },
   { id: 'history', label: 'Аналитика', icon: 'history' },
-  { id: 'profile', label: 'Предпочтения', icon: 'settings' },
+  { id: 'profile', label: 'Настройки', icon: 'settings' },
   { id: 'ai', label: 'Настройки ИИ', icon: 'bot' },
   { id: 'diagnostics', label: 'Диагностика', icon: 'activity' },
 ] as const satisfies readonly { id: string; label: string; icon: IconName }[]
@@ -27,7 +27,7 @@ const pages = [
 type Page = (typeof pages)[number]['id']
 type PlaybackAction = 'play' | 'pause' | 'restart' | 'speed'
 type SocketState = 'connecting' | 'live' | 'polling'
-type CommandResult = {text: string; speech: Speech | null; source: 'rules' | 'model' | 'unrecognized'}
+type CommandResult = {text: string; speech: Speech | null; source: 'rules' | 'gigachat' | 'unavailable' | 'unrecognized'}
 type SpeechCaption = { kind: 'recognized' | 'failed' | 'unavailable'; text: string }
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : 'Возникла ошибка. Попробуйте ещё раз.'
@@ -142,7 +142,7 @@ function App() {
   const appearance = useAppearance()
   const { state, setState, socket, error: sessionError, retry } = useSession()
   const isNarrow = useNarrowLayout()
-  const mobileLayout = isNarrow || appPreview || (!dashboardRequested && (state?.diagnostics.demo_only ?? true))
+  const mobileLayout = isNarrow || appPreview || !dashboardRequested
   const [page, setPage] = useState<Page>('shift')
   const [shifts, setShifts] = useState<Shift[]>([])
   const [selectedId, setSelectedId] = useState<string>()
@@ -404,7 +404,7 @@ function App() {
   const voicePanel = state && <AISettings key={state.profile.stt_provider} state={state} onSave={saveProfile} busy={busy} connection={model} onCheck={() => void checkModel()}/>
   if (state && mobileLayout) {
     return <><DriverApp state={state} busy={busy} sound={sound} toggleSound={toggleSound}
-      togglePlayback={() => changePlayback(state.playing ? 'pause' : 'play')} command={sendCommand}
+      togglePlayback={() => changePlayback(state.playing ? 'pause' : state.progress >= 1 ? 'restart' : 'play')} command={sendCommand}
       mic={micActive} toggleMic={() => void toggleMic()} voiceLabel={voicePrompt} reply={lastResponse}
       feedback={feedback} filters={profilePanel} voice={voicePanel} appearance={appearance} showDashboard={!isNarrow}
       simulation={<div className="mobile-sim"><p>{state.shift.dataset_name} · {time(state.now)}</p><label>Смена<select value={shiftKey(state.shift)} onChange={changeShift} disabled={busy}>{shifts.map(s => <option key={shiftKey(s)} value={shiftKey(s)}>{s.dataset_name || s.dataset} · {s.shift_id}</option>)}</select></label><Playback state={state} busy={busy} onChange={changePlayback}/><ShiftProgress state={state}/><DemoWalkthrough state={state}/></div>}/>{captions}</>
@@ -427,7 +427,7 @@ function App() {
       </header>
 
       <main className="workspace-content" key={activePage}>
-        <div className="page-heading"><div>{activePage === 'shift' && state && <div className="shift-state"><span className={`status-dot ${state.playing ? 'green' : ''}`}/>{state.playing ? 'Смена идёт' : state.progress >= 1 ? 'Смена завершена' : 'Смена на паузе'}{state.shift.demo && <span className="demo-chip">Демо-данные</span>}</div>}<h1>{activeTitle}</h1></div>{state && !state.diagnostics.demo_only && (activePage === 'shift' || activePage === 'simulator') && <ImportButton busy={busy} onImport={importFile}/>} {activePage === 'history' && <ExportButton/>}</div>
+        <div className="page-heading"><div>{activePage === 'shift' && state && <div className="shift-state"><span className={`status-dot ${state.playing ? 'green' : ''}`}/>{state.playing ? 'Смена идёт' : state.progress >= 1 ? 'Смена завершена' : 'Смена на паузе'}{state.shift.demo && <span className="demo-chip">Демо-данные</span>}</div>}<h1>{activeTitle}</h1></div>{state && !state.diagnostics.demo_only && (activePage === 'shift' || activePage === 'simulator') && <ImportButton busy={busy} onImport={importFile}/>}</div>
         {feedback}
         {!state ? <div className="panel"><Empty icon="wheel" title={sessionError ? 'Нет связи с сервером' : 'Открываем смену…'} /></div> : <>
           <div className="shift-overview">
@@ -455,11 +455,13 @@ function App() {
             </div>
           </>}
 
-          {activePage === 'simulator' && <div className="page-columns"><Section title="Параметры смены"><dl className="diagnostics-list"><div><dt>Набор данных</dt><dd>{state.shift.dataset_name || state.shift.dataset}</dd></div><div><dt>Идентификатор</dt><dd>{state.shift.shift_id}</dd></div><div><dt>Водитель</dt><dd>{state.shift.driver_id}</dd></div><div><dt>Начало</dt><dd>{state.shift.shift_start}</dd></div><div><dt>Конец</dt><dd>{state.shift.shift_end}</dd></div></dl><DemoWalkthrough state={state}/></Section><Section title="Журнал смены" action={<ExportButton/>}><History history={state.history} compact/></Section></div>}
+          {activePage === 'simulator' && <div className="flow"><Section title="Параметры смены"><dl className="diagnostics-list"><div><dt>Набор данных</dt><dd>{state.shift.dataset_name || state.shift.dataset}</dd></div><div><dt>Идентификатор</dt><dd>{state.shift.shift_id}</dd></div><div><dt>Водитель</dt><dd>{state.shift.driver_id}</dd></div><div><dt>Начало</dt><dd>{state.shift.shift_start}</dd></div><div><dt>Конец</dt><dd>{state.shift.shift_end}</dd></div></dl><DemoWalkthrough state={state}/></Section></div>}
           {activePage === 'orders' && <div className="flow"><Section title="Доступные заказы" action={<span className="tag">{state.orders.length}</span>}><OrderTable orders={state.orders} current={order?.order_id} onSelect={selectOrder}/></Section><Section title="Смарт-уведомления" action={<span className="tag">{state.notifications.length}</span>}>{state.notifications.length ? <OrderTable orders={state.notifications} onSelect={selectOrder}/> : <Empty icon="bolt" title="Нет активных уведомлений"/>}</Section></div>}
           {activePage === 'demand' && <div className="flow"><DriverMap state={state} order={order}/><Section title="Зоны с наибольшим спросом"><DemandBars demand={state.demand} zone={state.zone}/></Section><Section title="Данные по зонам"><DemandTable demand={state.demand}/></Section></div>}
-          {activePage === 'history' && <div className="report-page"><AnalyticsPanel state={state} ask={() => { go('assistant'); void sendCommand('Разбери смену') }}/><Section title="Журнал команд"><History history={state.history}/></Section></div>}
-          {activePage === 'profile' && profilePanel}
+          {activePage === 'history' && <div className="report-page"><AnalyticsPanel state={state} ask={() => { go('assistant'); void sendCommand('Разбери смену') }}/></div>}
+          {activePage === 'profile' && <div className="flow">{profilePanel}
+            <details className="report-details"><summary>История и журнал</summary><AnalyticsPanel state={state}/>
+              <Section title="Журнал команд" action={<ExportButton/>}><History history={state.history}/></Section></details></div>}
           {activePage === 'assistant' && <Assistant history={state.history} connection={model} busy={busy} onCommand={sendCommand} onSettings={() => go('ai')}/>}
           {activePage === 'ai' && voicePanel}
           {activePage === 'diagnostics' && <Diagnostics state={state} socket={socket}/>}
