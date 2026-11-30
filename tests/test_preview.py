@@ -34,6 +34,28 @@ def test_protected_preview_still_requires_code(tmp_path):
         assert client.get("/api/state").status_code == 200
 
 
+def test_simulator_sends_microphone_check_to_gigachat(tmp_path, monkeypatch):
+    async def answer(text, *, read_shift):
+        assert text == "Алло, меня слышно?"
+        assert read_shift
+        return None, "Да, я вас слышу. Чем помочь?"
+
+    monkeypatch.setenv("GIGACHAT_AUTH_KEY", "test-only")
+    monkeypatch.setattr(ai, "assistant_message", answer)
+    preview = DemoAccess(create_app(tmp_path / "test.sqlite", demo_only=True), code=None)
+    with TestClient(preview, base_url="https://demo.test") as client:
+        initial = client.get("/api/state").json()
+        reply = client.post("/api/command", json={"text": "Алло, меня слышно?"}).json()
+        assert reply["source"] == "gigachat"
+        assert reply["speech"]["text"] == reply["text"] == "Да, я вас слышу. Чем помочь?"
+        state = client.get("/api/state").json()
+        assert [order["decision"] for order in state["orders"]] == [order["decision"] for order in initial["orders"]]
+        monkeypatch.delenv("GIGACHAT_AUTH_KEY")
+        question = client.post("/api/command", json={"text": "Почему небо голубое?"}).json()
+        assert question["source"] == "unavailable"
+        assert "GigaChat не подключён" in question["text"]
+
+
 def test_connected_demo_keeps_simulator_result_when_gigachat_cannot_confirm(tmp_path, monkeypatch):
     async def wrong_confirmation(action, result):
         assert action == "accept"

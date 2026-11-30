@@ -107,19 +107,6 @@ function ShiftProgress({ state }: { state: State }) {
   return <div className="shift-progress"><div className="progress-line" role="progressbar" aria-label={'Ход смены'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)}><i style={{ width: `${percent}%` }}/></div><div className="range-label numeric"><span>{time(state.shift.shift_start).slice(0, 5)}</span><span>{time(state.shift.shift_end).slice(0, 5)}</span></div></div>
 }
 
-function DemoWalkthrough({ state }: { state: State }) {
-  if (!state.shift.demo || state.shift.shift_id !== '102') return null
-  return <details className="diagnostic-note">
-    <summary>Как проверить демосмену</summary>
-    <ol>
-      <li>Пока смена на паузе, откройте уведомление и карту заказа за 540 ₽.</li>
-      <li>Включите микрофон. Спросите «Где больше заказов?», затем скажите «Бери».</li>
-      <li>Откройте заказ за 340 ₽ и предложите свою цену. Задайте фильтр «от 400 рублей и до 3 км».</li>
-      <li>Запустите смену. Проверьте поездку в истории и скачайте log.csv.</li>
-    </ol>
-  </details>
-}
-
 function Playback({ state, busy, onChange }: { state: State; busy: boolean; onChange: (action: PlaybackAction, speed?: number) => void }) {
   const finished = state.progress >= 1
   const restart = 'Перезапустить смену'
@@ -406,8 +393,8 @@ function App() {
     return <><DriverApp state={state} busy={busy} sound={sound} toggleSound={toggleSound}
       togglePlayback={() => changePlayback(state.playing ? 'pause' : state.progress >= 1 ? 'restart' : 'play')} command={sendCommand}
       mic={micActive} toggleMic={() => void toggleMic()} voiceLabel={voicePrompt} reply={lastResponse}
-      feedback={feedback} filters={profilePanel} voice={voicePanel} appearance={appearance} showDashboard={!isNarrow}
-      simulation={<div className="mobile-sim"><p>{state.shift.dataset_name} · {time(state.now)}</p><label>Смена<select value={shiftKey(state.shift)} onChange={changeShift} disabled={busy}>{shifts.map(s => <option key={shiftKey(s)} value={shiftKey(s)}>{s.dataset_name || s.dataset} · {s.shift_id}</option>)}</select></label><Playback state={state} busy={busy} onChange={changePlayback}/><ShiftProgress state={state}/><DemoWalkthrough state={state}/></div>}/>{captions}</>
+      feedback={feedback} filters={profilePanel} voice={voicePanel} appearance={appearance} showDashboard={!isNarrow} captions={captions}
+      simulation={<div className="mobile-sim"><p>{state.shift.dataset_name} · {time(state.now)}</p><label>Смена<select value={shiftKey(state.shift)} onChange={changeShift} disabled={busy}>{shifts.map(s => <option key={shiftKey(s)} value={shiftKey(s)}>{s.dataset_name || s.dataset} · {s.shift_id}</option>)}</select></label><Playback state={state} busy={busy} onChange={changePlayback}/><ShiftProgress state={state}/></div>}/></>
   }
   if (mobileLayout) return <div className="driver-app">
     <header className="driver-header"><Brand/></header>
@@ -455,14 +442,14 @@ function App() {
             </div>
           </>}
 
-          {activePage === 'simulator' && <div className="flow"><Section title="Параметры смены"><dl className="diagnostics-list"><div><dt>Набор данных</dt><dd>{state.shift.dataset_name || state.shift.dataset}</dd></div><div><dt>Идентификатор</dt><dd>{state.shift.shift_id}</dd></div><div><dt>Водитель</dt><dd>{state.shift.driver_id}</dd></div><div><dt>Начало</dt><dd>{state.shift.shift_start}</dd></div><div><dt>Конец</dt><dd>{state.shift.shift_end}</dd></div></dl><DemoWalkthrough state={state}/></Section></div>}
+          {activePage === 'simulator' && <div className="flow"><Section title="Параметры смены"><dl className="diagnostics-list"><div><dt>Набор данных</dt><dd>{state.shift.dataset_name || state.shift.dataset}</dd></div><div><dt>Идентификатор</dt><dd>{state.shift.shift_id}</dd></div><div><dt>Водитель</dt><dd>{state.shift.driver_id}</dd></div><div><dt>Начало</dt><dd>{state.shift.shift_start}</dd></div><div><dt>Конец</dt><dd>{state.shift.shift_end}</dd></div></dl></Section></div>}
           {activePage === 'orders' && <div className="flow"><Section title="Доступные заказы" action={<span className="tag">{state.orders.length}</span>}><OrderTable orders={state.orders} current={order?.order_id} onSelect={selectOrder}/></Section><Section title="Смарт-уведомления" action={<span className="tag">{state.notifications.length}</span>}>{state.notifications.length ? <OrderTable orders={state.notifications} onSelect={selectOrder}/> : <Empty icon="bolt" title="Нет активных уведомлений"/>}</Section></div>}
           {activePage === 'demand' && <div className="flow"><DriverMap state={state} order={order}/><Section title="Зоны с наибольшим спросом"><DemandBars demand={state.demand} zone={state.zone}/></Section><Section title="Данные по зонам"><DemandTable demand={state.demand}/></Section></div>}
           {activePage === 'history' && <div className="report-page"><AnalyticsPanel state={state} ask={() => { go('assistant'); void sendCommand('Разбери смену') }}/></div>}
           {activePage === 'profile' && <div className="flow">{profilePanel}
             <details className="report-details"><summary>История и журнал</summary><AnalyticsPanel state={state}/>
               <Section title="Журнал команд" action={<ExportButton/>}><History history={state.history}/></Section></details></div>}
-          {activePage === 'assistant' && <Assistant history={state.history} connection={model} busy={busy} onCommand={sendCommand} onSettings={() => go('ai')}/>}
+          {activePage === 'assistant' && <Assistant history={state.history} connection={model} onSettings={() => go('ai')}/>}
           {activePage === 'ai' && voicePanel}
           {activePage === 'diagnostics' && <Diagnostics state={state} socket={socket}/>}
         </>}

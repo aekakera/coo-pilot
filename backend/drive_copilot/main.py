@@ -256,7 +256,9 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
             if intent and (not connected or not demo):
                 return replay.command(intent, text, cmd.order_id, driver_end) | {"source": "rules"}
             if not connected:
-                return replay.command(None, text, cmd.order_id, driver_end) | {"source": "unrecognized"}
+                return replay.command(None, text, cmd.order_id, driver_end, general_answer=(
+                    "GigaChat не подключён к серверу."
+                )) | {"source": "unavailable"}
             run_id = replay.run_id
             replay.tick()
             focus = replay.command_order()
@@ -271,7 +273,7 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
             order_id = cmd.order_id or original_id
             if intent is None:
                 return replay.command(None, text, order_id, driver_end, focus_locked=True, general_answer=(
-                    answer or "GigaChat сейчас недоступен. Повторите вопрос или выберите команду в приложении."
+                    answer or "GigaChat не ответил. Попробуйте ещё раз."
                 )) | {"source": "gigachat" if answer else "unavailable"}
             if not demo:
                 return replay.command(intent, text, order_id, driver_end, focus_locked=True) | {"source": "rules"}

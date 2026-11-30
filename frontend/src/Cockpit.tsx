@@ -5,13 +5,6 @@ import type { AnalyticsReport, ExpenseInput, HistoryItem, Order, Period, State }
 import { Icon } from './Icon'
 import { duration, km, money, number, time, zoneName } from './Panels'
 
-export const driverPrompts = [
-  ['Сравнить заказы', 'Сравни заказы'],
-  ['Куда поехать', 'Куда лучше поехать?'],
-  ['Разобрать смену', 'Разбери смену'],
-  ['До цели', 'Сколько осталось до цели?'],
-] as const
-
 export function ShiftBrief({ state, busy, onToggle, onGoal }: {
   state: State; busy: boolean; onToggle: () => void; onGoal: () => void
 }) {
