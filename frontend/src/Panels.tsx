@@ -130,7 +130,7 @@ export function History({ history, compact = false }: { history: HistoryItem[]; 
 export function ModelStatus({ connection }: { connection: ModelConnection | null }) {
   const label = connection?.status === 'ready' ? 'Подключена' : connection?.status === 'offline' ? 'Вне сети' :
     connection?.status === 'unconfigured' ? 'Встроенные команды' : 'Проверяем связь'
-  const name = connection?.model === 'qwen3:4b-instruct' ? 'Qwen3 4B Instruct' : connection?.model
+  const name = connection?.model
   return <div className="model-status" role="status">
     <span className={`model-dot ${connection?.status === 'ready' ? 'ready' : ''}`}/>
     <span>{name && <strong>{name}</strong>}{label}{connection?.status === 'ready' && connection.local ? ' · локально' : ''}</span>
@@ -151,7 +151,7 @@ export function Assistant({ history, connection, busy, onCommand, onSettings }: 
   return <Section title="Разговор о смене" className="assistant-panel" action={<button className="icon-button frame" onClick={onSettings} aria-label="Настройки ИИ"><Icon name="settings" size={18}/></button>}>
     <div className="assistant-header"><ModelStatus connection={connection}/></div>
     <div className="assistant-thread">
-      {!messages.length && <p className="assistant-intro">Спросите о заказах или настройте фильтры голосом.</p>}
+      {!messages.length && <p className="assistant-intro">Задайте вопрос или скажите, что сделать в смене.</p>}
       {messages.map((item, index) => <div key={`${item.ts}-${index}`} className={`message ${item.speaker === 'driver' ? 'driver-message' : 'assistant-message'}`}>
         <span>{activityName(item.speaker)}</span><p>{item.text}</p>
       </div>)}

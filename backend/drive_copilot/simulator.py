@@ -324,7 +324,7 @@ class Replay:
             "recent_dialogue": [{"speaker": row["speaker"], "text": row["text"][:180]} for row in self.history[-4:]],
         }
 
-    def command(self, intent, text, target, driver_end, *, focus_locked=False, general_answer=None):
+    def command(self, intent, text, target, driver_end, *, focus_locked=False, general_answer=None, defer_reply=False):
         self.tick()
         action = intent.get("action", "") if intent else ""
         value = intent.get("value") if intent else None
@@ -417,6 +417,11 @@ class Replay:
             answer = general_answer
         else:
             answer = "Не понял команду. Попробуйте «сравни заказы» или «какие команды»."
+        if defer_reply:
+            return answer, detail, linked
+        return self.reply_to_command(answer, detail, linked, driver_end)
+
+    def reply_to_command(self, answer, detail, linked, driver_end):
         seq = self.log("assistant", "info", answer, linked)
         speech = self.queue_speech(answer, order=detail, order_id=linked, driver_end=driver_end)
         self.pending[speech["id"]]["display_seq"] = seq

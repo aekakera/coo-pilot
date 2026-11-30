@@ -1,9 +1,47 @@
 import csv
+import io
 from datetime import datetime, timedelta
+from struct import pack
 
 import pytest
+from fastapi.testclient import TestClient
 
 from backend.drive_copilot.data import ROOT, DatasetError, Store
+from backend.drive_copilot.main import create_app
+
+
+def test_2gis_tile_is_served_without_exposing_key(tmp_path, monkeypatch):
+    monkeypatch.setenv("DRIVE_2GIS_RASTER_KEY", "private-test-key")
+    tile = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + pack(">II", 256, 256)
+    urls = []
+
+    def open_tile(request, timeout):
+        urls.append(request.full_url)
+        return io.BytesIO(tile)
+
+    monkeypatch.setattr("backend.drive_copilot.main.urlopen", open_tile)
+    with TestClient(create_app(tmp_path / "raster.sqlite")) as client:
+        state = client.get("/api/state")
+        assert state.json()["diagnostics"]["map_provider"] == "2gis"
+        assert "private-test-key" not in state.text
+        assert client.get("/api/map/tiles/13/8192/0.png").status_code == 404
+        result = client.get("/api/map/tiles/13/7048/2283.png")
+    assert result.content == tile
+    assert result.headers["content-type"] == "image/png"
+    assert urls == ["https://tile0.maps.2gis.com/v2/tiles/online_sd/13/7048/2283.png?key=private-test-key"]
+
+
+def test_official_start_selection_is_ignored_in_public_demo(tmp_path, monkeypatch):
+    location = tmp_path / "case.sqlite"
+    dataset = Store(location).import_data(ROOT / "data" / "demo", "Case test")
+    monkeypatch.setenv("DRIVE_CASE_DATASET", dataset)
+    monkeypatch.setenv("DRIVE_CASE_SHIFT", "101")
+    with TestClient(create_app(location)) as client:
+        shift = client.get("/api/state").json()["shift"]
+        assert (shift["dataset"], shift["shift_id"], shift["demo"]) == (dataset, "101", False)
+    with TestClient(create_app(location, demo_only=True)) as client:
+        shift = client.get("/api/state").json()["shift"]
+        assert (shift["dataset"], shift["shift_id"], shift["demo"]) == ("demo", "102", True)
 
 
 def test_imported_points_respect_publication_time(tmp_path):

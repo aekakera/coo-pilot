@@ -83,7 +83,7 @@ function EarningsChart({ report }: { report: AnalyticsReport }) {
   </figure>
 }
 
-export function AnalyticsPanel({ state, ask }: { state: State; ask: () => void }) {
+export function AnalyticsPanel({ state, ask }: { state: State; ask?: () => void }) {
   const [period, setPeriod] = useState<Period>('day')
   const [report, setReport] = useState<AnalyticsReport | null>(null)
   const [problem, setProblem] = useState('')
@@ -121,13 +121,13 @@ export function AnalyticsPanel({ state, ask }: { state: State; ask: () => void }
     } finally { setSaving(false) }
   }
 
-  return <section className="report" aria-label="Аналитика водителя">
+  return <section className="report" aria-label={ask ? "Аналитика водителя" : "История поездок и смен"}>
     <div className="report-nav"><div className="report-period" aria-label="Период отчёта">{periods.map(([id, label]) => <button key={id} aria-pressed={id === period} onClick={() => { setEditing(false); setNotice(''); setPeriod(id) }}>{label}</button>)}</div>
       {state.shift.demo && <b className="demo-label">DEMO</b>}</div>
     {problem && <div className="report-status" role="alert">{problem} <button className="text-button" onClick={() => setRetry(n => n + 1)}>Повторить</button></div>}
     {notice && <div className="report-status" role="status">{notice}</div>}
     {!current && !problem && <div className="report-loading" role="status">Собираем отчёт…</div>}
-    {current && <>
+    {current && ask && <>
       <div className="report-overview">
         <div><span>Прибыль после расходов</span><strong>{money(current.profit)}</strong><small>{current.cost === null ? 'Расходы неизвестны' : `Расходы ${money(current.cost)}${current.estimated_days ? ' · часть рассчитана по км' : ''}`}</small></div>
         <div><span>Выручка</span><b>{money(current.earnings)}</b></div>
@@ -145,6 +145,8 @@ export function AnalyticsPanel({ state, ask }: { state: State; ask: () => void }
         <p>Пустые поля вернут расчёт по километражу.</p><button className="button primary" disabled={saving}>Сохранить расходы</button>
       </form>}
       <div className="report-advice"><Icon name="wave" size={22}/><div><h2>Совет по вашим сменам</h2><p>{current.tip}</p></div><button className="text-button" onClick={ask}>В помощнике <Icon name="arrow" size={16}/></button></div>
+    </>}
+    {current && !ask && <>
       <details className="report-details"><summary>Смены <span>{current.shifts.length}</span></summary><ol>{current.shifts.map(s => <li key={s.shift_id}><strong>Смена № {s.shift_id}</strong><span>{dayLabel(s.shift_start.slice(0,10))} · {time(s.shift_start).slice(0,5)}–{time(s.shift_end).slice(0,5)}</span></li>)}</ol></details>
       <details className="report-details"><summary>Завершённые заказы <span>{current.rides}</span></summary>
         {current.orders.length ? <ol>{current.orders.map(o => <li key={o.shift_id + ':' + o.order_id}><div><strong>№ {o.order_id}</strong><small>{dayLabel(o.at.slice(0,10))} · {time(o.at).slice(0,5)} · {km(o.distance_m)}</small></div><b>{money(o.earnings)}</b></li>)}</ol> : <p>За выбранный период поездок нет.</p>}</details>

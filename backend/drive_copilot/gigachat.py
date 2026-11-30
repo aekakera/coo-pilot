@@ -4,12 +4,14 @@ import asyncio
 import os
 import ssl
 import time
+from pathlib import Path
 from uuid import uuid4
 
 import httpx
 
 API = "https://api.giga.chat/v1"
 OAUTH = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
+CA = Path(__file__).resolve().parents[2] / "config" / "gigachat-root.pem"
 
 
 class GigaChat:
@@ -23,8 +25,7 @@ class GigaChat:
     def transport(self):
         if self.client is None:
             tls = ssl.create_default_context()
-            if extra_ca := os.getenv("GIGACHAT_CA_FILE"):
-                tls.load_verify_locations(cafile=extra_ca)
+            tls.load_verify_locations(cafile=os.getenv("GIGACHAT_CA_FILE") or CA)
             self.client = httpx.AsyncClient(verify=tls, timeout=httpx.Timeout(8, connect=3))
         return self.client
 

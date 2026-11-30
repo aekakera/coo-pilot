@@ -38,7 +38,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 final class DriverVoice {
-    enum State { IDLE, STARTING, LISTENING, CAPTURING, TRANSCRIBING, SPEAKING }
+    enum State { IDLE, STARTING, WAITING_WAKE, LISTENING, CAPTURING, TRANSCRIBING, SPEAKING }
 
     interface Listener {
         void onVoiceState(State state);
@@ -50,6 +50,7 @@ final class DriverVoice {
     private static final int FRAME = RATE / 50;
     private static final int FORMAT = AudioFormat.ENCODING_PCM_16BIT;
     private static final int INPUT = AudioFormat.CHANNEL_IN_MONO;
+    private static final long COMMAND_WINDOW_MS = 7_000;
     private static final AudioAttributes SPEECH = new AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
     private static final String MICROPHONE = "Микрофон недоступен. Проверьте доступ в настройках Android.";
@@ -57,6 +58,7 @@ final class DriverVoice {
 
     private final Activity activity;
     private final DriveApi api;
+    private final DriveApi speechEngine;
     private final Listener listener;
     private final AudioManager audio;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -71,17 +73,31 @@ final class DriverVoice {
     private volatile long echoUntil;
     private volatile boolean closed;
     private volatile String recognitionProvider = "auto";
+    private int speaker;
     private State published = State.IDLE;
 
     DriverVoice(Activity activity, DriveApi api, Listener listener) {
         this.activity = activity;
         this.api = api;
+        speechEngine = activity.getApplication() instanceof DriveApi.DeviceProvider
+                ? ((DriveApi.DeviceProvider) activity.getApplication()).openDevice() : api;
         this.listener = listener;
         audio = activity.getSystemService(AudioManager.class);
         localSpeech = new LocalSpeech();
     }
 
     boolean isListening() { return mic != null; }
+    boolean supportsLocalVoice() { return speechEngine.isLocal(); }
+    void prepareSpeech(boolean withVoice) { speechEngine.prepareSpeech(withVoice); }
+
+    void setSpeaker(int selected) {
+        if (speaker != selected) stopSpeaking();
+        speaker = selected;
+    }
+
+    void previewVoice() {
+        if (!closed) enqueue(new Playback(null, speaker), "Здравствуйте. Я копил+от. Скажите, чем помочь.");
+    }
 
     void setRecognitionProvider(String provider) {
         recognitionProvider = "zipformer".equals(provider) || "vosk".equals(provider) || "groq".equals(provider)
@@ -89,11 +105,29 @@ final class DriverVoice {
     }
 
     void start() {
+        start(false, false);
+    }
+
+    void startWake(boolean listenNow) {
+        if (mic == null) start(true, !listenNow);
+        else if (listenNow && mic.handsFree) waitForCommand(mic);
+    }
+
+    void returnToWake() {
+        Capture source = mic;
+        if (source == null || !source.handsFree) return;
+        source.waitingForWake = true;
+        source.state = State.WAITING_WAKE;
+        publish();
+    }
+
+    private void start(boolean handsFree, boolean waitingForWake) {
         if (mic != null || closed) return;
-        Capture source = new Capture();
+        Capture source = new Capture(handsFree, waitingForWake);
         mic = source;
         publish();
         new Thread(() -> record(source), "DriveCopilotMic").start();
+        if (handsFree && !waitingForWake) waitForCommand(source);
     }
 
     void stop() {
@@ -106,8 +140,11 @@ final class DriverVoice {
     void speak(String id, String text) {
         if (closed || id == null || id.isEmpty() || text == null || text.trim().isEmpty() || !played.add(id)) return;
         if (played.size() > 256) played.remove(played.iterator().next());
+        enqueue(new Playback(id, speaker), text);
+    }
+
+    private void enqueue(Playback clip, String text) {
         stopSpeaking();
-        Playback clip = new Playback(id);
         reply = clip;
         clip.work = replies.submit(() -> prepare(clip, text));
     }
@@ -152,6 +189,19 @@ final class DriverVoice {
         });
     }
 
+    private void waitForCommand(Capture source) {
+        source.waitingForWake = false;
+        source.state = State.LISTENING;
+        publish();
+        long until = SystemClock.elapsedRealtime() + COMMAND_WINDOW_MS;
+        source.commandDeadline = until;
+        ui.postDelayed(() -> {
+            if (mic != source || source.commandDeadline != until || source.waitingForWake ||
+                    source.state == State.CAPTURING || source.transcribing) return;
+            returnToWake();
+        }, COMMAND_WINDOW_MS);
+    }
+
     private void record(Capture source) {
         AudioRecord recorder = null;
         NoiseSuppressor noise = null;
@@ -176,11 +226,12 @@ final class DriverVoice {
                     // Some routes do not support audio effects on this input source.
                 }
             }
-            captureState(source, State.LISTENING);
+            captureState(source, source.idleState());
             Segmenter vad = new Segmenter();
             short[] frame = new short[FRAME];
             int used = 0;
             int frames = 0;
+            boolean waitingForWake = source.waitingForWake;
             while (!source.cancelled) {
                 int read = recorder.read(frame, used, frame.length - used, AudioRecord.READ_BLOCKING);
                 if (read <= 0) {
@@ -195,13 +246,18 @@ final class DriverVoice {
                     return;
                 }
                 if (source.transcribing || echoBlocked()) {
-                    if (vad.capturing()) captureState(source, source.transcribing ? State.TRANSCRIBING : State.LISTENING);
+                    if (vad.capturing()) captureState(source, source.transcribing && !source.waitingForWake
+                            ? State.TRANSCRIBING : source.idleState());
                     vad.reset();
                     continue;
                 }
+                if (waitingForWake != source.waitingForWake) {
+                    waitingForWake = source.waitingForWake;
+                    vad.reset();
+                }
                 boolean previouslyCapturing = vad.capturing();
                 Segment phrase = vad.feed(frame);
-                if (!previouslyCapturing && vad.capturing()) {
+                if (!waitingForWake && !previouslyCapturing && vad.capturing()) {
                     captureState(source, State.CAPTURING);
                     Playback current = reply;
                     if (current != null && current.isolated) ui.post(() -> {
@@ -211,7 +267,8 @@ final class DriverVoice {
                 if (phrase != null) {
                     requestTranscript(source, phrase);
                 } else if (previouslyCapturing && !vad.capturing()) {
-                    captureState(source, State.LISTENING);
+                    if (source.handsFree && SystemClock.elapsedRealtime() >= source.commandDeadline) source.waitingForWake = true;
+                    captureState(source, source.idleState());
                 }
             }
         } catch (SecurityException failure) {
@@ -264,14 +321,16 @@ final class DriverVoice {
         if (source.cancelled || closed) return;
         source.transcribing = true;
         String provider = recognitionProvider;
-        captureState(source, State.TRANSCRIBING);
+        boolean wakeCheck = source.waitingForWake;
+        if (!wakeCheck) captureState(source, State.TRANSCRIBING);
         try {
             recognition.execute(() -> {
                 String text = "";
                 String problem = null;
                 try {
                     if (source.cancelled) return;
-                    text = api.transcribe(phrase.wav(), provider).trim();
+                    text = wakeCheck ? speechEngine.commandAfterWake(phrase.wav())
+                            : speechEngine.transcribe(phrase.wav(), provider).trim();
                 } catch (IOException failure) {
                     problem = message(failure, "Распознавание недоступно. Повторите фразу.");
                 }
@@ -280,7 +339,18 @@ final class DriverVoice {
                 ui.post(() -> {
                     if (mic != source) return;
                     source.transcribing = false;
-                    source.state = State.LISTENING;
+                    if (wakeCheck != source.waitingForWake) return;
+                    if (wakeCheck) {
+                        if (error != null) captureError(source, error);
+                        else if (recognized != null) {
+                            stopSpeaking();
+                            if (recognized.isEmpty()) waitForCommand(source);
+                            else listener.onTranscript(recognized, phrase.endedAt);
+                        }
+                        return;
+                    }
+                    if (source.handsFree) source.waitingForWake = true;
+                    source.state = source.idleState();
                     publish();
                     if (error != null) listener.onVoiceError(error);
                     else if (recognized.isEmpty()) listener.onVoiceError("Не удалось разобрать фразу. Повторите.");
@@ -295,10 +365,11 @@ final class DriverVoice {
     private void prepare(Playback clip, String text) {
         AudioTrack track = null;
         try {
-            Pcm pcm = clips.get(text);
+            String cacheKey = clip.speaker + "\n" + text;
+            Pcm pcm = clips.get(cacheKey);
             if (pcm == null && reply == clip) {
                 try {
-                    pcm = Pcm.decode(api.synthesize(text));
+                    pcm = Pcm.decode(speechEngine.synthesize(text, clip.speaker));
                 } catch (IOException error) {
                     if (error instanceof DriveApi.HttpError && ((DriveApi.HttpError) error).status == 404) {
                         ui.post(() -> finish(clip));
@@ -308,7 +379,7 @@ final class DriverVoice {
                     if (!localSpeech.ready) throw error;
                     pcm = localSpeech.render(text);
                 }
-                clips.put(text, pcm);
+                clips.put(cacheKey, pcm);
             }
             if (pcm == null || reply != clip || Thread.currentThread().isInterrupted()) return;
             int channels = pcm.channels == 1 ? AudioFormat.CHANNEL_OUT_MONO : AudioFormat.CHANNEL_OUT_STEREO;
@@ -318,7 +389,7 @@ final class DriverVoice {
                     .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(pcm.length).build();
             if (track.write(pcm.bytes, pcm.offset, pcm.length) != pcm.length
                     || track.getState() != AudioTrack.STATE_INITIALIZED) throw new IOException("Android не загрузил звук ответа.");
-            if (reply != clip || !api.validateSpeech(clip.id)) {
+            if (reply != clip || (clip.id != null && !api.validateSpeech(clip.id))) {
                 ui.post(() -> finish(clip));
                 return;
             }
@@ -375,7 +446,7 @@ final class DriverVoice {
         clip.audible = true;
         clip.isolated = isHeadphones(clip.track.getRoutedDevice());
         String startedAt = Instant.now().toString();
-        playbackLog.execute(() -> {
+        if (clip.id != null) playbackLog.execute(() -> {
             try { api.markSpeechStarted(clip.id, startedAt); }
             catch (IOException failure) { Log.w("DriveCopilotVoice", "Could not record audio start"); }
         });
@@ -431,10 +502,20 @@ final class DriverVoice {
     }
 
     private static final class Capture {
+        final boolean handsFree;
         volatile boolean cancelled;
         volatile boolean transcribing;
+        volatile boolean waitingForWake;
+        volatile long commandDeadline;
         volatile State state = State.STARTING;
         private AudioRecord recorder;
+
+        Capture(boolean handsFree, boolean waitingForWake) {
+            this.handsFree = handsFree;
+            this.waitingForWake = waitingForWake;
+        }
+
+        State idleState() { return waitingForWake ? State.WAITING_WAKE : State.LISTENING; }
 
         synchronized boolean attach(AudioRecord record) {
             if (cancelled) return false;
@@ -458,6 +539,7 @@ final class DriverVoice {
 
     private static final class Playback {
         final String id;
+        final int speaker;
         volatile boolean started;
         volatile boolean isolated;
         boolean audible;
@@ -465,7 +547,7 @@ final class DriverVoice {
         AudioTrack track;
         AudioFocusRequest focus;
 
-        Playback(String id) { this.id = id; }
+        Playback(String id, int speaker) { this.id = id; this.speaker = speaker; }
     }
 
     private static final class Segment {

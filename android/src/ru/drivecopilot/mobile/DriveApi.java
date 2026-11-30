@@ -25,7 +25,10 @@ import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 
 /** Blocking client for the Drive Copilot API. Call from a worker thread. */
-final class DriveApi {
+class DriveApi {
+    interface DeviceProvider {
+        DriveApi openDevice();
+    }
     private static final int JSON_LIMIT = 20_000_000;
     private static final int AUDIO_LIMIT = 2_000_000;
     private static final int LOG_LIMIT = 32_000_000;
@@ -70,6 +73,15 @@ final class DriveApi {
         return base;
     }
 
+    boolean isLocal() { return false; }
+    void prepareSpeech(boolean withVoice) { }
+    String commandAfterWake(byte[] wav) throws IOException { return null; }
+    byte[] synthesize(String text, int speaker) throws IOException { return synthesize(text); }
+    boolean hasMapKey() { return false; }
+    void setMapKey(String key) { throw new UnsupportedOperationException(); }
+    boolean hasAssistantKey() { return false; }
+    void setAssistantKey(String key) throws IOException { throw new UnsupportedOperationException(); }
+
     JSONObject state() throws IOException {
         synchronized (sessionLock) {
             if (session == null) return bootstrap();
@@ -109,6 +121,10 @@ final class DriveApi {
 
     JSONObject model() throws IOException {
         return jsonRequest("model", null);
+    }
+
+    byte[] mapTile(String key) throws IOException {
+        return request("map/tiles/" + key + ".png", null, "image/png", 512 * 1024, 10_000).body;
     }
 
     byte[] exportLog() throws IOException {

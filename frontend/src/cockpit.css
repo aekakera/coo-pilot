@@ -41,21 +41,40 @@
 .cockpit-data { display: grid; align-content: center; gap: 8px }
 .cockpit-data .stats-strip { grid-template-columns: .8fr .8fr 1.3fr }
 
-.assistant-pick { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: start; margin-top: 7px }
-.assistant-pick p { color: var(--muted); font-size: 12px }
-.view-assistant .driver-assistant { min-height: 0 }
-.driver-assistant .assistant-thread { padding-inline: 0 }
+.view-assistant .driver-assistant { min-height: 0; padding-top: 10px }
+.assistant-intro { display: grid; justify-items: center; gap: 12px; padding: clamp(22px, 5vh, 38px) 0 24px; text-align: center }
+.assistant-symbol { display: grid; place-items: center; width: 55px; aspect-ratio: 1; border-radius: 19px; background: var(--soft-green); color: var(--accent-ink) }
+.driver-app .assistant-intro h2 { font-size: clamp(23px, 6vw, 28px); letter-spacing: -.039em }
+.assistant-pick { width: 100%; min-height: 77px; display: grid; grid-template-columns: 43px minmax(0,1fr) auto; gap: 10px; align-items: center; text-align: left; padding: 12px 10px; border: 1px solid var(--quiet-line); border-radius: 22px; background: var(--surface) }
+.assistant-pick-icon { display: grid; place-items: center; width: 43px; aspect-ratio: 1; border-radius: 14px; background: var(--soft-green); color: var(--accent-ink) }
+.assistant-pick-copy { display: grid; gap: 4px; min-width: 0 }
+.assistant-pick-copy strong { font-size: 13px; font-weight: var(--weight-emphasis) }
+.assistant-pick-copy span, .assistant-pick-fare { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; font-size: 12px }
+.assistant-pick-copy small { color: var(--muted); font-size: 11px; line-height: 1.3 }
+.assistant-pick-fare { flex-wrap: nowrap; white-space: nowrap; color: var(--accent-ink) }
+.assistant-pick-fare strong { font: var(--weight-value) 19px/1 var(--display-font) }
+.driver-assistant .assistant-thread { padding: 14px 0 4px; gap: 12px }
+.driver-assistant .message { max-width: 89%; padding: 9px 13px; border-radius: 19px }
+.driver-assistant .assistant-message { background: var(--surface); border: 1px solid var(--quiet-line); border-top-left-radius: 7px }
+.driver-assistant .driver-message { border-top-right-radius: 7px }
 .message { display: grid; gap: 3px }
-.message > p { font-size: 14px; line-height: 1.45; overflow-wrap: anywhere }
-.assistant-dock { position: sticky; bottom: calc(57px + env(safe-area-inset-bottom)); z-index: 5; background: var(--surface); border-top: 1px solid var(--quiet-line); padding: 7px 12px 9px }
-.quick-commands { display: flex; gap: 6px; overflow: auto; overscroll-behavior-inline: contain; scrollbar-width: thin; padding-bottom: 5px }
-.quick-commands button { flex: none; min-height: 44px; border: 1px solid var(--quiet-line); background: var(--raised); color: var(--ink); border-radius: 11px; padding-inline: 9px; font-size: 12px; font-weight: var(--weight-emphasis) }
-.assistant-compose { display: grid; grid-template-columns: 44px minmax(0,1fr) 44px; align-items: center; gap: 6px }
-.assistant-compose button { display: grid; place-items: center; min-height: 44px; border: 0; border-radius: 12px; background: var(--raised) }
+.message > p { font-size: 15px; line-height: 1.45; overflow-wrap: anywhere }
+.assistant-dock { position: sticky; bottom: calc(57px + max(4px, env(safe-area-inset-bottom))); z-index: 5; background: var(--background); padding: 5px 12px 9px }
+.quick-commands { display: flex; gap: 6px; overflow: auto; overscroll-behavior-inline: contain; scrollbar-width: none; padding: 4px 2px 7px }
+.quick-commands button { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; border: 1px solid var(--quiet-line); background: var(--surface); color: var(--ink); border-radius: 24px; padding-inline: 10px; font-size: 12px; font-weight: var(--weight-emphasis) }
+.quick-commands button svg { color: var(--accent-ink) }
+.assistant-compose { display: grid; grid-template-columns: 44px minmax(0,1fr) 44px; align-items: center; gap: 5px; min-height: 55px; padding: 4px; border: 1px solid var(--line); border-radius: 30px; background: var(--surface); box-shadow: 0 3px 12px #182a1412 }
+.assistant-compose:focus-within { border-color: var(--accent-ink) }
+.assistant-compose button { display: grid; place-items: center; min-height: 44px; border: 0; border-radius: 50%; background: var(--raised) }
 .assistant-compose .assistant-mic { background: var(--accent); color: var(--on-accent) }
+.assistant-compose .assistant-mic[aria-pressed=true] { color: var(--surface); background: var(--accent-ink) }
+:root[data-theme='dark'] .assistant-compose .assistant-mic[aria-pressed=true] { color: var(--on-accent) }
 .assistant-mic[aria-pressed=true] svg { animation: listening 1.35s ease-in-out infinite }
-.assistant-compose input, .expenses-form input { min-width: 0; min-height: 44px; border: 1px solid var(--line); padding-inline: 9px; color: var(--ink); background: var(--background); border-radius: 12px; font-size: 16px }
-body:has(.assistant-dock) .voice-captions-mobile { bottom: calc(177px + env(safe-area-inset-bottom)) }
+.assistant-compose .assistant-send:not(:disabled) { color: var(--accent-ink); background: var(--soft-green) }
+.assistant-compose input { min-width: 0; min-height: 44px; padding: 0 5px; border: 0; color: var(--ink); background: transparent; font-size: 16px; outline: 0 }
+.assistant-compose input::placeholder { color: var(--muted) }
+.expenses-form input { min-width: 0; min-height: 44px; border: 1px solid var(--line); padding-inline: 9px; color: var(--ink); background: var(--background); border-radius: 12px; font-size: 16px }
+body:has(.assistant-dock) .voice-captions-mobile { bottom: calc(188px + env(safe-area-inset-bottom)) }
 
 .report-page, .report { display: grid; gap: 12px; margin-bottom: 12px }
 .report-nav { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding-top: 5px }

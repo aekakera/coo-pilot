@@ -1,0 +1,4 @@
+interface:
+  display_name: "Фирменный стиль Drivee"
+  short_description: "Стиль Drivee для интерфейса и материалов"
+  default_prompt: "Используй $drivee-brand для оформления материалов Drive Copilot."

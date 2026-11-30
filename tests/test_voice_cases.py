@@ -65,9 +65,18 @@ def test_command_validation():
     assert validate_command({'action': 'set_filters', 'min_fare': 300, 'max_pickup_km': -1}) is None
 
 
-def test_gigachat_question_cannot_modify_shift(monkeypatch):
-    monkeypatch.setenv('GIGACHAT_AUTH_KEY', 'test-key')
+def test_gigachat_is_the_only_language_model(monkeypatch):
+    monkeypatch.delenv('GIGACHAT_AUTH_KEY', raising=False)
     monkeypatch.setenv('OLLAMA_MODEL', 'old-model')
+    monkeypatch.setenv('OPENROUTER_API_KEY', 'old-key')
+    monkeypatch.setenv('GROQ_API_KEY', 'speech-key')
+    assert ai.provider_status()['llm'] == []
+    assert 'groq' in ai.provider_status()['stt']
+    assert asyncio.run(ai.assistant_message('Привет')) == (None, None)
+
+
+def test_gigachat_tool_has_only_verified_read_access(monkeypatch):
+    monkeypatch.setenv('GIGACHAT_AUTH_KEY', 'test-key')
     calls = []
 
     def provider(request):
@@ -77,17 +86,16 @@ def test_gigachat_question_cannot_modify_shift(monkeypatch):
             return httpx.Response(200, json={'access_token': 'ephemeral', 'expires_at': (time.time() + 1200) * 1000})
         assert request.headers['Authorization'] == 'Bearer ephemeral'
         body = json.loads(request.content)
-        if body['function_call'] == 'none':
-            calls.append('answer')
-            assert 'functions' not in body and 'tools' not in body
-            assert body['messages'][1]['content'] == 'Как работает навигация?'
-            return httpx.Response(200, json={'choices': [{'message': {'content': 'Навигация рассчитывает путь между точками.'}}]})
-        calls.append('route')
-        assert body['functions'][0]['name'] == 'driver_command'
-        assert json.loads(body['messages'][1]['content'])['state'] == {}
-        return httpx.Response(200, json={'choices': [{'message': {'function_call': {
-            'name': 'driver_command', 'arguments': {'action': 'accept'},
-        }}}]})
+        calls.append('giga')
+        assert body['function_call'] == 'auto'
+        assert body['functions'] == [ai.READ_SHIFT]
+        assert body['messages'][1] == {'role': 'user', 'content': 'Сколько я заработал?'}
+        choice = {'name': 'read_shift', 'arguments': {'action': 'earnings'}}
+        if len(calls) == 3:
+            choice['arguments']['action'] = 'accept'
+        elif len(calls) == 4:
+            choice['arguments']['order_id'] = 'not-allowed'
+        return httpx.Response(200, json={'choices': [{'message': {'function_call': choice}}]})
 
     async def run():
         adapter = gigachat.GigaChat()
@@ -95,63 +103,12 @@ def test_gigachat_question_cannot_modify_shift(monkeypatch):
             adapter.client = transport
             monkeypatch.setattr(ai, '_gigachat', lambda: adapter)
             assert ai.provider_status()['llm'] == ['gigachat']
-            text = 'Как работает навигация?'
-            assert await ai.resolve_command(text, {'archive_context': True, 'active_orders': [{'order_id': 'personal'}]}) is None
-            assert await ai.answer_question(text) == 'Навигация рассчитывает путь между точками.'
+            assert await ai.assistant_message('Сколько я заработал?', read_shift=True) == ({'action': 'earnings'}, None)
+            assert await ai.assistant_message('Сколько я заработал?', read_shift=True) == (None, None)
+            assert await ai.assistant_message('Сколько я заработал?', read_shift=True) == (None, None)
 
     asyncio.run(run())
-    assert calls == ['oauth', 'route', 'answer']
-
-
-def tool_response(action, **arguments):
-    return {'choices': [{'message': {'content': None, 'tool_calls': [{
-        'function': {'name': 'driver_command', 'arguments': json.dumps({'action': action, **arguments})},
-    }]}}]}
-
-
-def test_llm_tool_values_must_be_grounded():
-    order = {'active_orders': [{'order_id': 'A-1'}]}
-    assert ai._tool_result(tool_response('bid', value=450, order_id='A-1'), 'Ставь 450 на заказ A-1.', order) == {
-        'action': 'bid', 'value': 450, 'order_id': 'A-1',
-    }
-    with pytest.raises(ValueError):
-        ai._tool_result(tool_response('bid', value=451), 'Ставь 450.', order)
-    with pytest.raises(ValueError):
-        ai._tool_result(tool_response('bid', value=450), 'Ставь -450.', order)
-    with pytest.raises(ValueError):
-        ai._tool_result(tool_response('accept', order_id='A-2'), 'Бери заказ A-2.', order)
-
-
-def test_llm_falls_back_on_invalid_tool_arguments(monkeypatch):
-    calls = []
-
-    def reply(request):
-        host = request.url.host
-        calls.append(host)
-        payload = json.loads(request.content)
-        state = json.loads(payload['messages'][1]['content'])['state']
-        assert state == {'zone': 4, 'recent_dialogue': [{'speaker': 'driver', 'text': 'Где спрос?'}]}
-        return httpx.Response(200, json=tool_response('bid', value=450 if host == 'api.groq.com' else 500))
-
-    monkeypatch.setenv('DRIVE_LLM_PROVIDER', 'auto')
-    monkeypatch.delenv('GIGACHAT_AUTH_KEY', raising=False)
-    monkeypatch.setenv('GROQ_API_KEY', 'test-only')
-    monkeypatch.setenv('OPENROUTER_API_KEY', 'test-only')
-    monkeypatch.setenv('OPENROUTER_MODEL', 'openrouter/free')
-    monkeypatch.delenv('OLLAMA_MODEL', raising=False)
-
-    async def run():
-        async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
-            monkeypatch.setattr(ai, '_client', lambda **_: client)
-            result = await ai.resolve_command('Ставку предлагаю в пятьсот рублей.', {
-                'zone': 4,
-                'recent_dialogue': [{'speaker': 'driver', 'text': 'Где спрос?'}],
-                'future_orders': [{'order_id': 'secret'}],
-            })
-            assert result == {'action': 'bid', 'value': 500}
-
-    asyncio.run(run())
-    assert calls == ['api.groq.com', 'openrouter.ai']
+    assert calls == ['oauth', 'giga', 'giga', 'giga']
 
 
 def test_local_stt_wave_validation():
@@ -181,21 +138,35 @@ def test_auto_stt_recovers_questions_without_changing_decisions(monkeypatch, bac
     assert asyncio.run(ai.transcribe(b'wav')) == expected
 
 
-def test_local_router_uses_current_selection_and_utterance(monkeypatch):
+def test_gigachat_general_and_confirmed_replies(monkeypatch):
+    monkeypatch.setenv('GIGACHAT_AUTH_KEY', 'test-key')
+    replies = iter([
+        'Навигация рассчитывает путь между точками.',
+        'Я принял заказ.',
+        'Ставка 900 рублей записана.',
+        'Ставка 540 рублей записана. Проверьте результат в ленте.',
+    ])
+
     def reply(request):
+        if request.url.host == 'ngw.devices.sberbank.ru':
+            return httpx.Response(200, json={'access_token': 'ephemeral', 'expires_at': (time.time() + 1200) * 1000})
         body = json.loads(request.content)
-        message = json.loads(body['messages'][1]['content'])
-        assert message == {'state': {'current_order_id': '1247'}, 'utterance': 'Чем выгоден предложенный вариант?'}
-        return httpx.Response(200, json=tool_response('explain'))
+        assert body['function_call'] == 'none'
+        assert 'functions' not in body
+        return httpx.Response(200, json={'choices': [{'message': {'content': next(replies)}}]})
 
     async def run():
-        async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
-            monkeypatch.setattr(ai, '_client', lambda **_: client)
-            monkeypatch.setattr(ai, '_llm_providers', lambda: [('ollama', 'http://test/v1', 'qwen3:4b-instruct', '')])
-            intent = await ai.resolve_command('Чем выгоден предложенный вариант?', {
-                'recommendation_order_id': '1247',
-                'recent_dialogue': [{'speaker': 'driver', 'text': 'Сравни заказы.'}],
-            })
-            assert intent == {'action': 'explain'}
+        adapter = gigachat.GigaChat()
+        async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as transport:
+            adapter.client = transport
+            monkeypatch.setattr(ai, '_gigachat', lambda: adapter)
+            assert await ai.assistant_message('Как работает навигация?') == (
+                None, 'Навигация рассчитывает путь между точками.',
+            )
+            assert await ai.assistant_message('Прими заказ за меня.') == (None, None)
+            assert await ai.confirmed_reply('accept', 'Ставка 540 рублей записана.') is None
+            assert await ai.confirmed_reply('accept', 'Ставка 540 рублей записана.') == (
+                'Ставка 540 рублей записана. Проверьте результат в ленте.'
+            )
 
     asyncio.run(run())

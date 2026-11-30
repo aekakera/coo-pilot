@@ -16,6 +16,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.LinearLayout;
+import android.widget.ImageView;
 import android.widget.TextView;
 
 final class DriverUi {
@@ -123,18 +124,46 @@ final class DriverUi {
     }
 
     View iconButton(String symbol, String description, Runnable action) {
+        return iconButton(symbol, description, action, false);
+    }
+
+    View iconButton(String symbol, String description, Runnable action, boolean round) {
         LinearLayout wrap = row();
         wrap.setGravity(Gravity.CENTER);
         wrap.setMinimumWidth(dp(48));
         wrap.setMinimumHeight(dp(48));
         wrap.setContentDescription(description);
         wrap.addView(icon(symbol, text), new LinearLayout.LayoutParams(dp(23), dp(23)));
-        tappable(wrap, raised, 14, true, action);
+        tappable(wrap, round ? soft : raised, round ? 24 : 14, !round, action);
         return wrap;
     }
 
     View icon(String symbol, int color) {
-        View v = new Mark(context, symbol, color);
+        int glyph;
+        switch (symbol) {
+            case "car": glyph = R.drawable.icon_car; break;
+            case "chat": glyph = R.drawable.icon_chat; break;
+            case "wave": glyph = R.drawable.icon_wave; break;
+            case "chart": glyph = R.drawable.icon_chart; break;
+            case "bell": glyph = R.drawable.icon_bell; break;
+            case "more": glyph = R.drawable.icon_more; break;
+            case "up": glyph = R.drawable.icon_up; break;
+            case "mic": glyph = R.drawable.icon_mic; break;
+            case "settings": glyph = R.drawable.icon_settings; break;
+            case "pin": glyph = R.drawable.icon_pin; break;
+            case "person": glyph = R.drawable.icon_person; break;
+            case "history": glyph = R.drawable.icon_history; break;
+            default: glyph = 0;
+        }
+        View v;
+        if (glyph != 0) {
+            ImageView image = new ImageView(context);
+            image.setImageResource(glyph);
+            image.setImageTintList(ColorStateList.valueOf(color));
+            v = image;
+        } else {
+            v = new Mark(context, symbol, color);
+        }
         v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         return v;
     }
@@ -187,23 +216,9 @@ final class DriverUi {
                     draw(canvas, 3, 6, 9, 3, 15, 6, 21, 3, 21, 18, 15, 21, 9, 18, 3, 21, 3, 6);
                     canvas.drawLine(9, 3, 9, 18, paint); canvas.drawLine(15, 6, 15, 21, paint);
                     break;
-                case "mic":
-                    canvas.drawRoundRect(9, 3, 15, 14, 3, 3, paint);
-                    canvas.drawArc(5, 5, 19, 18, 0, 180, false, paint);
-                    draw(canvas, 12, 18, 12, 21); draw(canvas, 9, 21, 15, 21);
-                    break;
-                case "bell":
-                    canvas.drawArc(7, 3, 17, 13, 180, 180, false, paint);
-                    draw(canvas, 7, 8, 7, 14, 5, 17, 19, 17, 17, 14, 17, 8);
-                    canvas.drawLine(10, 20, 14, 20, paint);
-                    break;
                 case "clock":
                     canvas.drawCircle(12, 12, 9, paint);
                     draw(canvas, 12, 7, 12, 12, 16, 14);
-                    break;
-                case "chart":
-                    draw(canvas, 4, 4, 4, 20, 20, 20);
-                    draw(canvas, 8, 16, 8, 13); draw(canvas, 12, 16, 12, 10); draw(canvas, 17, 16, 17, 6);
                     break;
                 case "send":
                     draw(canvas, 3, 4, 21, 12, 3, 20, 7, 12, 3, 4);
@@ -214,16 +229,6 @@ final class DriverUi {
                     break;
                 case "next":
                     draw(canvas, 9, 5, 16, 12, 9, 19);
-                    break;
-                case "settings":
-                    draw(canvas, 4, 6, 20, 6); draw(canvas, 4, 12, 20, 12); draw(canvas, 4, 18, 20, 18);
-                    draw(canvas, 8, 3, 8, 9); draw(canvas, 15, 9, 15, 15); draw(canvas, 10, 15, 10, 21);
-                    break;
-                case "wave":
-                    for (int i = 0; i < 5; i++) {
-                        int h = 7 - Math.abs(i - 2) * 2;
-                        canvas.drawLine(4 + i * 4, 12 - h, 4 + i * 4, 12 + h, paint);
-                    }
                     break;
                 case "close":
                     draw(canvas, 6, 6, 18, 18); draw(canvas, 18, 6, 6, 18);

@@ -59,12 +59,15 @@ public final class NativeDriverMap extends FrameLayout {
     private Road road;
     private Runnable openAction, locateAction;
     private boolean diagram = true, explicitMode, manual, routing;
+    private boolean immersive;
     private volatile boolean closed;
     private volatile int routeVersion;
+    private final DriveApi tilesSource;
 
-    public NativeDriverMap(Context context, boolean dark, boolean compact) {
+    public NativeDriverMap(Context context, boolean dark, boolean compact, DriveApi tilesSource) {
         super(context);
         this.compact = compact;
+        this.tilesSource = tilesSource;
         panel = dark ? 0xff2f343d : Color.WHITE;
         ink = dark ? 0xffffffff : 0xff1e1e1e;
         muted = dark ? 0xffc5cad3 : 0xff505864;
@@ -139,11 +142,13 @@ public final class NativeDriverMap extends FrameLayout {
         credits.setGravity(Gravity.CENTER_VERTICAL);
         credits.setPadding(dp(5), 0, dp(5), 0);
         credits.setBackground(background(panel, 7));
-        TextView osm = label("© OpenStreetMap", 11);
-        osm.setContentDescription("Авторы и лицензия OpenStreetMap");
-        osm.setOnClickListener(v -> openLink("https://www.openstreetmap.org/copyright"));
-        credits.addView(osm, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(30)));
-        if (!compact) {
+        TextView attribution = label(tilesSource == null ? "© OpenStreetMap" : "© 2ГИС", 11);
+        if (tilesSource == null) {
+            attribution.setContentDescription("Авторы и лицензия OpenStreetMap");
+            attribution.setOnClickListener(v -> openLink("https://www.openstreetmap.org/copyright"));
+        }
+        credits.addView(attribution, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(30)));
+        if (!compact && tilesSource == null) {
             TextView fix = label("Исправить карту", 11);
             fix.setOnClickListener(v -> openLink("https://www.openstreetmap.org/fixthemap"));
             addNext(credits, fix, dp(30));
@@ -162,7 +167,16 @@ public final class NativeDriverMap extends FrameLayout {
         updateControls();
     }
 
+    void setImmersive(boolean fullScreen) {
+        immersive = fullScreen;
+        credits.setLayoutParams(fullScreen
+                ? position(Gravity.START | Gravity.TOP, 14, 62, 0, 0)
+                : position(Gravity.END | Gravity.BOTTOM, 0, 0, 4, 3));
+        updateControls();
+    }
+
     public boolean isZoneDiagram() { return diagram; }
+    boolean uses2Gis() { return tilesSource != null; }
 
     public void showRealMap() {
         explicitMode = true;
@@ -260,14 +274,14 @@ public final class NativeDriverMap extends FrameLayout {
 
     private void updateControls() {
         modeButton.setText(diagram ? "Схема зон" : "Геокарта");
-        boolean switchVisible = !compact || openAction == null;
+        boolean switchVisible = !immersive && (!compact || openAction == null);
         modeButton.setVisibility(switchVisible ? VISIBLE : GONE);
         modeButton.setClickable(switchVisible);
         modeButton.setFocusable(switchVisible);
         modeButton.setContentDescription(switchVisible
                 ? diagram ? "Схема зон. Переключить на геокарту" : "Геокарта. Переключить на схему зон"
                 : null);
-        locateButton.setVisibility(locateAction != null && (!compact || !diagram) ? VISIBLE : GONE);
+        locateButton.setVisibility(!immersive && locateAction != null && (!compact || !diagram) ? VISIBLE : GONE);
         openButton.setVisibility(compact && openAction != null ? VISIBLE : GONE);
         boolean tools = !compact && !diagram;
         zoomControls.setVisibility(tools ? VISIBLE : GONE);
@@ -277,7 +291,7 @@ public final class NativeDriverMap extends FrameLayout {
         routeButton.setEnabled(!routing && start() != null && end() != null);
         routeButton.setAlpha(routeButton.isEnabled() ? 1f : .62f);
         message.setVisibility(!diagram && message.length() > 0 ? VISIBLE : GONE);
-        String description = "Карта OpenStreetMap";
+        String description = tilesSource == null ? "Карта OpenStreetMap" : "Карта 2ГИС";
         if (diagram) {
             StringBuilder summary = new StringBuilder("Схема зон спроса");
             int count = 0;
@@ -630,7 +644,7 @@ public final class NativeDriverMap extends FrameLayout {
                 for (int tx = firstX; tx < lastX; tx++) {
                     String key = level + "/" + Math.floorMod(tx, columns) + "/" + ty;
                     currentTiles.add(key);
-                    Bitmap tile = NativeMapNetwork.cachedTile(key);
+                    Bitmap tile = NativeMapNetwork.cachedTile(tilesSource, key);
                     if (tile == null) {
                         if (!failed.containsKey(key)) {
                             waiting = true;
@@ -657,7 +671,7 @@ public final class NativeDriverMap extends FrameLayout {
                 NativeMapNetwork.TILE_WORKERS.execute(() -> {
                     boolean unavailable = false;
                     if (!closed && visible.contains(key)) {
-                        try { NativeMapNetwork.loadTile(appContext, key); }
+                        try { NativeMapNetwork.loadTile(appContext, tilesSource, key); }
                         catch (IOException problem) { unavailable = true; }
                     }
                     final boolean blocked = unavailable;

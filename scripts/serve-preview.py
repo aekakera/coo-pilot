@@ -11,7 +11,7 @@ STAGE = ROOT / ".runtime" / "public-demo"
 
 
 def copy_demo():
-    for folder, pattern in (("backend/drive_copilot", "*.py"), ("config", "*.json"),
+    for folder, pattern in (("backend/drive_copilot", "*.py"), ("config", "*.json"), ("config", "*.pem"),
                             ("prompts", "*.md"), ("data/demo", "*.csv")):
         destination = STAGE / folder
         destination.mkdir(parents=True, exist_ok=True)
@@ -35,9 +35,8 @@ def main():
     env.update(DRIVE_DB_PATH=str(STAGE / "demo.sqlite"), PYTHON_DOTENV_DISABLED="1",
                DRIVE_DEMO_CODE=code_file.read_text(encoding="utf8").strip(), PYTHONUTF8="1")
     if "--local-ai" in sys.argv:
-        env.update(OLLAMA_MODEL="qwen3:4b-instruct", OLLAMA_URL="http://127.0.0.1:11436",
-                   OLLAMA_API_KEY_FILE=str(ROOT / ".runtime" / "llama.key"),
-                   ZIPFORMER_MODEL_PATH=str(ROOT / ".runtime/models/sherpa-onnx-small-zipformer-ru-2024-09-18"))
+        env.update(ZIPFORMER_MODEL_PATH=str(ROOT / ".runtime/models/sherpa-onnx-small-zipformer-ru-2024-09-18"),
+                   VITS_MODEL_DIR=str(ROOT / ".runtime/models/driver-vits"))
     subprocess.run([sys.executable, "-m", "uvicorn", "backend.drive_copilot.preview:create_preview",
                     "--factory", "--host", "127.0.0.1", "--port", "18135", "--limit-concurrency", "48",
                     "--no-access-log"], cwd=STAGE, env=env, check=True)
