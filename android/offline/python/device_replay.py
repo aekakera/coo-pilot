@@ -2,14 +2,13 @@
 
 import asyncio
 import json
-import os
 from datetime import date
 from pathlib import Path
 from threading import RLock
 
 import httpx
 
-from backend.drive_copilot import ai, analytics
+from backend.drive_copilot import analytics
 from backend.drive_copilot.commands import parse_command
 from backend.drive_copilot.data import ROOT, DatasetError, Store
 from backend.drive_copilot.demo_scene import SceneError
@@ -23,7 +22,7 @@ except ImportError:  # Chaquopy loads device_replay as a top-level module.
 
 SESSION_ID = "android-device"
 DIAGNOSTICS = {
-    "demo_only": False, "map_provider": "osm", "llm": [], "stt": ["vosk"],
+    "demo_only": False, "map_provider": "osm", "llm": ["gigachat"], "stt": ["vosk"],
     "tts": ["supertonic"], "languages": ["ru"], "local": True,
 }
 PROFILE_FIELDS = {"min_fare", "max_pickup_km", "excluded_zones", "cost_per_km", "earnings_goal", "stt_provider"}
@@ -39,6 +38,7 @@ class DeviceReplay:
         self.rules = Rules()
         self.gigachat = asyncio.Runner()
         self.relay = None
+        self.relay_proxy = ""
         try:
             selection = json.loads(self.selection.read_text(encoding="utf-8"))
             selected = self.store.select_shift(selection["dataset"], selection["shift_id"])
@@ -48,50 +48,35 @@ class DeviceReplay:
 
     def state(self):
         with self.lock:
-            diagnostics = DIAGNOSTICS | {"llm": ["gigachat"] if ai.general_questions_available() else []}
-            return json.dumps(self.replay.state(diagnostics), ensure_ascii=False)
+            return json.dumps(self.replay.state(DIAGNOSTICS), ensure_ascii=False)
 
-    def configure_assistant(self, key):
+    def assistant_status(self, proxy=""):
         with self.lock:
-            self.replay.dialogue.clear()
-            self.replay.scene.dialogue.clear()
-            if key:
-                os.environ["GIGACHAT_AUTH_KEY"] = key
-            else:
-                os.environ.pop("GIGACHAT_AUTH_KEY", None)
-
-    def assistant_status(self):
-        with self.lock:
-            if ai.general_questions_available():
-                status = self.gigachat.run(ai.model_connection())
-            else:
-                try:
-                    status = self.gigachat.run(self.assistant_relay().check())
-                except RELAY_FAILURES as error:
-                    status = {"status": "offline", "error": describe_failure(error)}
+            try:
+                status = self.gigachat.run(self.assistant_relay(proxy).check())
+            except RELAY_FAILURES as error:
+                status = {"status": "offline", "error": describe_failure(error)}
             return json.dumps(status, ensure_ascii=False)
 
-    def assistant_relay(self):
+    def assistant_relay(self, proxy):
+        if self.relay is not None and proxy != self.relay_proxy:
+            self.gigachat.run(self.relay.client.aclose())
+            self.relay = None
         if self.relay is None:
-            self.relay = AssistantRelay()
+            self.relay = AssistantRelay(proxy=proxy)
+            self.relay_proxy = proxy
         return self.relay
 
-    def ask_assistant(self, text, online, dialogue):
+    def ask_assistant(self, text, online, dialogue, proxy):
         if not online:
             return None, None, 'Для ответа GigaChat нужен интернет.'
         try:
-            if ai.general_questions_available():
-                request = ai.assistant_message(text, read_shift=True, dialogue=tuple(dialogue), report_errors=True)
-            else:
-                request = self.assistant_relay().ask(text, dialogue)
-            intent, answer = self.gigachat.run(request)
-        except ai.AssistantConnectionError as error:
-            return None, None, str(error)
+            intent, answer = self.gigachat.run(self.assistant_relay(proxy).ask(text, dialogue))
         except RELAY_FAILURES as error:
             return None, None, describe_failure(error)
         return intent, answer, 'GigaChat не смог ответить. Переформулируйте вопрос.'
 
-    def command(self, text, order_id, real_ts, online=True):
+    def command(self, text, order_id, real_ts, online=True, proxy=""):
         text = " ".join(text.split())
         if not text or len(text) > 240:
             raise ValueError("Введите команду до 240 символов.")
@@ -99,20 +84,14 @@ class DeviceReplay:
             intent = parse_command(text)
             ended_at = real_time(real_ts)
             answer, problem = None, None
-            connected = ai.general_questions_available() and online
             if intent is None:
                 self.replay.tick()
                 focus = self.replay.command_order()
                 order_id = order_id or (focus["order_id"] if focus else None)
-                intent, answer, problem = self.ask_assistant(text, online, self.replay.dialogue)
+                intent, answer, problem = self.ask_assistant(text, online, self.replay.dialogue, proxy)
                 if answer and self.replay.shift["demo"]:
                     self.replay.dialogue.append((text, answer))
-            if connected and intent and self.replay.shift["demo"]:
-                confirmed, order, linked = self.replay.command(intent, text, order_id, ended_at, defer_reply=True)
-                spoken = self.gigachat.run(ai.confirmed_reply(intent["action"], confirmed))
-                result = self.replay.reply_to_command(spoken or confirmed, order, linked, ended_at)
-            else:
-                result = self.replay.command(intent, text, order_id, ended_at, general_answer=answer or problem)
+            result = self.replay.command(intent, text, order_id, ended_at, general_answer=answer or problem)
             return json.dumps(result, ensure_ascii=False)
 
     def playback(self, action, speed):
@@ -122,7 +101,7 @@ class DeviceReplay:
             self.replay.playback(action, speed)
             return self.state()
 
-    def scene(self, action, payload, online):
+    def scene(self, action, payload, online, proxy=""):
         data = json.loads(payload) if payload else {}
         with self.lock:
             scene = self.replay.scene
@@ -143,7 +122,7 @@ class DeviceReplay:
                     intent = parse_command(text)
                     answer, problem = None, None
                     if intent is None:
-                        intent, answer, problem = self.ask_assistant(text, online, scene.dialogue)
+                        intent, answer, problem = self.ask_assistant(text, online, scene.dialogue, proxy)
                     if answer:
                         scene.dialogue.append((text, answer))
                     return json.dumps(scene.command(text, intent, answer or problem,
