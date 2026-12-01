@@ -1656,7 +1656,6 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         if (!voice.supportsLocalVoice() && array(diag, "stt").length() == 0)
             ui.add(body, ui.text("Сервер распознавания недоступен.", 14, ui.muted, false), 12);
         setting("GigaChat", "Проверить", () -> request(DriveApi::model, this::showAssistantStatus, false));
-        if (api.isLocal()) setting("Свой ключ GigaChat", api.hasAssistantKey() ? "Сохранён" : "По желанию", this::assistantKeyDialog);
     }
 
     private void voiceDialog() {
@@ -1667,38 +1666,6 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
                     d.dismiss();
                     updateContent(true);
                 }).setNegativeButton("Закрыть", null).show();
-    }
-
-    private void assistantKeyDialog() {
-        EditText entry = new EditText(this);
-        entry.setSingleLine(true);
-        entry.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        entry.setHint("Ключ авторизации");
-        entry.setTypeface(ui.regularFont());
-        LinearLayout fields = ui.column();
-        ui.pad(fields, 18);
-        ui.add(fields, entry, 0);
-        AlertDialog.Builder options = dialog().setTitle("GigaChat").setView(fields)
-                .setNegativeButton("Отмена", null).setPositiveButton("Сохранить", null);
-        if (api.hasAssistantKey()) options.setNeutralButton("Удалить ключ", (dialog, which) -> saveAssistantKey(""));
-        AlertDialog prompt = options.create();
-        prompt.setOnShowListener(event -> prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
-            String key = entry.getText().toString().replaceAll("[\\s\u00a0]+", "");
-            if (key.isEmpty()) { entry.setError("Вставьте ключ авторизации"); return; }
-            int middle = key.length() / 2;
-            if (key.length() % 2 == 0 && key.substring(0, middle).equals(key.substring(middle))) key = key.substring(0, middle);
-            prompt.dismiss();
-            saveAssistantKey(key);
-        }));
-        prompt.show();
-    }
-
-    private void saveAssistantKey(String key) {
-        request(client -> { client.setAssistantKey(key); return client.model(); }, status -> {
-            showAssistantStatus(status);
-            updateContent(true);
-            refresh();
-        }, true);
     }
 
     private void showAssistantStatus(JSONObject status) {

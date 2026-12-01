@@ -80,26 +80,17 @@ def test_scene_live_edits_authorize_speech_and_keep_archived_logs_separate(tmp_p
         assert editor.get('/api/log.csv').text == before
 
 
-def test_android_scene_explains_missing_server_key_offline_and_rejected_personal_key(tmp_path, monkeypatch):
-    monkeypatch.delenv('GIGACHAT_AUTH_KEY', raising=False)
+def test_android_scene_explains_missing_server_configuration_and_offline(tmp_path):
     device = DeviceReplay(tmp_path)
     question = json.dumps({'text': 'Почему небо голубое?'})
 
-    async def rejected(*args, **kwargs):
-        request = httpx.Request('POST', 'https://api.giga.chat/v1/chat/completions')
-        response = httpx.Response(403, request=request)
-        response.raise_for_status()
-
-    monkeypatch.setattr(ai, '_chat', rejected)
     device.relay = AssistantRelay(httpx.AsyncClient(
         base_url='https://demo.test', transport=httpx.MockTransport(
             lambda request: httpx.Response(200, json={'configured': False})),
     ))
     try:
         assert 'на сервере пока не настроен' in json.loads(device.scene('command', question, True))['text']
-        monkeypatch.setenv('GIGACHAT_AUTH_KEY', 'test-only')
         assert 'нужен интернет' in json.loads(device.scene('command', question, False))['text']
-        assert 'отклонил ключ' in json.loads(device.scene('command', question, True))['text']
         known = json.dumps({'text': 'Сравни заказы'})
         assert 'доступных заказов нет' in json.loads(device.scene('command', known, False))['text']
     finally:
@@ -107,8 +98,7 @@ def test_android_scene_explains_missing_server_key_offline_and_rejected_personal
         device.gigachat.close()
 
 
-def test_android_uses_relay_from_both_chats_and_rejects_writes(tmp_path, monkeypatch):
-    monkeypatch.delenv('GIGACHAT_AUTH_KEY', raising=False)
+def test_android_uses_relay_from_both_chats_and_rejects_writes(tmp_path):
     device = DeviceReplay(tmp_path)
     calls = []
 

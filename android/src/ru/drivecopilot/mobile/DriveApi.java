@@ -79,8 +79,6 @@ class DriveApi {
     byte[] synthesize(String text, int speaker) throws IOException { return synthesize(text); }
     boolean hasMapKey() { return false; }
     void setMapKey(String key) { throw new UnsupportedOperationException(); }
-    boolean hasAssistantKey() { return false; }
-    void setAssistantKey(String key) throws IOException { throw new UnsupportedOperationException(); }
 
     JSONObject state() throws IOException {
         synchronized (sessionLock) {

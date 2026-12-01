@@ -4,9 +4,6 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
-import android.security.keystore.KeyGenParameterSpec;
-import android.security.keystore.KeyProperties;
-import android.util.Base64;
 
 import com.chaquo.python.PyObject;
 import com.chaquo.python.Python;
@@ -20,24 +17,22 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URL;
-import java.security.GeneralSecurityException;
-import java.security.KeyStore;
-import javax.crypto.Cipher;
-import javax.crypto.KeyGenerator;
-import javax.crypto.SecretKey;
-import javax.crypto.spec.GCMParameterSpec;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 final class OfflineDriveApi extends DriveApi {
     private static final int ARCHIVE_LIMIT = 256 * 1024 * 1024;
-    private static final String ASSISTANT_CREDENTIAL = "gigachat-authorization";
+    private static final URI ASSISTANT_ORIGIN = URI.create("https://drive-copilot.onrender.com");
     private final Context context;
     private final OfflineSpeech speech;
     private final SharedPreferences mapSettings;
-    private final SharedPreferences assistantSettings;
     private PyObject replay;
 
     OfflineDriveApi(Context context) {
@@ -45,73 +40,18 @@ final class OfflineDriveApi extends DriveApi {
         this.context = context;
         this.speech = new OfflineSpeech(context);
         this.mapSettings = context.getSharedPreferences("map-settings", Context.MODE_PRIVATE);
-        this.assistantSettings = context.getSharedPreferences("assistant-settings", Context.MODE_PRIVATE);
     }
 
     @Override boolean isLocal() { return true; }
     @Override void prepareSpeech(boolean withVoice) { speech.prepareInBackground(withVoice); }
     @Override boolean hasMapKey() { return !mapSettings.getString("raster-key", "").isEmpty(); }
     @Override void setMapKey(String key) { mapSettings.edit().putString("raster-key", key).apply(); }
-    @Override boolean hasAssistantKey() { return assistantSettings.contains(ASSISTANT_CREDENTIAL); }
-
-    private SecretKey assistantSecret(boolean create) throws IOException, GeneralSecurityException {
-        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
-        store.load(null);
-        if (store.containsAlias(ASSISTANT_CREDENTIAL)) return (SecretKey) store.getKey(ASSISTANT_CREDENTIAL, null);
-        if (!create) throw new GeneralSecurityException("Missing Android keystore entry");
-        KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-        generator.init(new KeyGenParameterSpec.Builder(ASSISTANT_CREDENTIAL,
-                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
-        return generator.generateKey();
-    }
-
-    private String readAssistantKey() {
-        String saved = assistantSettings.getString(ASSISTANT_CREDENTIAL, "");
-        if (saved.isEmpty()) return "";
-        try {
-            String[] parts = saved.split(":", 2);
-            if (parts.length != 2) throw new GeneralSecurityException("Incomplete credential");
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE, assistantSecret(false),
-                    new GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)));
-            return new String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), StandardCharsets.UTF_8);
-        } catch (IOException | GeneralSecurityException | IllegalArgumentException error) {
-            assistantSettings.edit().remove(ASSISTANT_CREDENTIAL).apply();
-            return "";
-        }
-    }
-
-    @Override synchronized void setAssistantKey(String key) throws IOException {
-        SharedPreferences.Editor settings = assistantSettings.edit();
-        if (key.isEmpty()) settings.remove(ASSISTANT_CREDENTIAL);
-        else {
-            try {
-                String decoded = new String(Base64.decode(key, Base64.NO_WRAP), StandardCharsets.UTF_8);
-                if (!decoded.matches("[0-9A-Fa-f-]{36}:[0-9A-Fa-f-]{36}")) throw new IllegalArgumentException();
-                Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-                cipher.init(Cipher.ENCRYPT_MODE, assistantSecret(true));
-                String saved = Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP) + ":" +
-                        Base64.encodeToString(cipher.doFinal(key.getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP);
-                settings.putString(ASSISTANT_CREDENTIAL, saved);
-            } catch (IllegalArgumentException error) {
-                throw new IOException("Проверьте ключ авторизации GigaChat.");
-            } catch (GeneralSecurityException error) {
-                throw new IOException("Телефон не смог сохранить ключ GigaChat.", error);
-            }
-        }
-        if (!settings.commit()) throw new IOException("Телефон не смог сохранить ключ GigaChat.");
-        invoke("configure_assistant", key);
-    }
-
     private synchronized PyObject invoke(String operation, Object... values) throws IOException {
         try {
             if (replay == null) {
                 if (!Python.isStarted()) Python.start(new AndroidPlatform(context));
                 replay = Python.getInstance().getModule("device_replay").callAttr("DeviceReplay",
                         context.getFilesDir().getAbsolutePath());
-                replay.callAttr("configure_assistant", readAssistantKey());
             }
             return replay.callAttr(operation, values);
         } catch (RuntimeException | LinkageError error) {
@@ -134,10 +74,13 @@ final class OfflineDriveApi extends DriveApi {
 
     @Override JSONObject state() throws IOException { return object("state"); }
     @Override JSONObject command(String text, String orderId, String realTs) throws IOException {
-        return object("command", text, orderId, realTs, online());
+        boolean available = online();
+        return object("command", text, orderId, realTs, available, available ? assistantProxy() : "");
     }
     @Override JSONObject scene(String action, JSONObject payload) throws IOException {
-        JSONObject result = object("scene", action, payload == null ? null : payload.toString(), online());
+        boolean available = online();
+        String proxy = available && "command".equals(action) ? assistantProxy() : "";
+        JSONObject result = object("scene", action, payload == null ? null : payload.toString(), available, proxy);
         if (result.has("error")) throw new IOException(result.optString("error"));
         return result;
     }
@@ -145,6 +88,22 @@ final class OfflineDriveApi extends DriveApi {
         ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
         NetworkCapabilities network = manager == null ? null : manager.getNetworkCapabilities(manager.getActiveNetwork());
         return network != null && network.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+    }
+
+    private String assistantProxy() {
+        ProxySelector selector = ProxySelector.getDefault();
+        if (selector == null) return "";
+        for (Proxy proxy : selector.select(ASSISTANT_ORIGIN)) {
+            if (proxy.type() == Proxy.Type.DIRECT) return "";
+            if (proxy.type() != Proxy.Type.HTTP || !(proxy.address() instanceof InetSocketAddress)) continue;
+            InetSocketAddress address = (InetSocketAddress) proxy.address();
+            try {
+                return new URI("http", null, address.getHostString(), address.getPort(), null, null, null).toASCIIString();
+            } catch (URISyntaxException ignored) {
+                // Skip an invalid proxy address.
+            }
+        }
+        return "";
     }
     @Override JSONObject playback(String action, double speed) throws IOException { return object("playback", action, speed); }
     @Override JSONObject profile(JSONObject patch) throws IOException { return object("profile", patch.toString()); }
@@ -160,7 +119,7 @@ final class OfflineDriveApi extends DriveApi {
 
     @Override JSONObject model() throws IOException {
         if (!online()) return fields("status", "offline", "error", "Для ответа GigaChat нужен интернет.");
-        return object("assistant_status");
+        return object("assistant_status", assistantProxy());
     }
 
     @Override byte[] exportLog() throws IOException { return invoke("log").toString().getBytes(StandardCharsets.UTF_8); }
