@@ -234,3 +234,47 @@ html:has(.driver-app) { scroll-padding-bottom: calc(82px + env(safe-area-inset-b
   .copilot-shift { right: 12px; width: calc(100% - 24px); padding: 10px 14px 14px; }
   .view-live .copilot-voice { bottom: calc(318px + env(safe-area-inset-bottom)); }
 }
+
+.view-live-demo > .driver-body { animation: none; }
+.view-live-demo .copilot-voice span { display: none; }
+.view-live-demo .demo-actions .demo-action-link { padding-inline: 0; }
+
+@media (min-width: 900px) {
+  .view-live-demo > .driver-body {
+    display: grid;
+    grid-template-columns: clamp(310px, 26vw, 390px) minmax(0, 1fr);
+    gap: 14px;
+    padding: 14px;
+  }
+  .view-live-demo .copilot-controls, .view-live-demo .copilot-map {
+    position: relative;
+    inset: auto;
+    min-width: 0;
+    border: 1px solid var(--quiet-line);
+    border-radius: 24px;
+    overflow: hidden;
+    background: var(--surface);
+  }
+  .view-live-demo .copilot-map { z-index: auto; min-height: 490px; }
+  .view-live-demo .copilot-map > .driver-map { position: absolute; inset: 0; }
+  .view-live-demo .copilot-map .map-overview { display: block; top: 16px; left: 16px; }
+  .view-live-demo .copilot-map .map-location { top: 16px; right: 12px; }
+  .view-live-demo .copilot-map .leaflet-top.leaflet-right { top: 60px; right: 9px; }
+  .view-live-demo .copilot-map .leaflet-bottom { bottom: 5px; }
+  .view-live-demo .copilot-controls { display: flex; flex-direction: column; padding: 25px 22px 12px; }
+  .view-live-demo .copilot-top { position: static; inset: auto; }
+  .view-live-demo .copilot-top h1 { padding: 0; color: var(--ink); background: transparent; box-shadow: none; font-size: 30px; font-weight: var(--weight-title); }
+  .view-live-demo .copilot-top .demo-tag { padding: 5px 9px; border-radius: 8px; background: var(--raised); box-shadow: none; font-size: 11px; }
+  .view-live-demo .copilot-shift { position: static; width: auto; padding: 0; margin: clamp(32px, 9vh, 80px) 0 28px; border-radius: 0; box-shadow: none; }
+  .view-live-demo .copilot-handle { display: none; }
+  .view-live-demo .copilot-shift h2 { font-size: 34px; }
+  .view-live-demo .copilot-shift p { margin: 8px 0 20px; font-size: 15px; }
+  .view-live-demo .demo-actions { display: grid; gap: 0; margin-top: 15px; }
+  .view-live-demo .demo-actions .demo-action-link { justify-content: space-between; width: 100%; min-height: 45px; border-top: 1px solid var(--quiet-line); color: var(--ink); }
+  .view-live-demo .demo-actions .demo-action-link:hover { color: var(--accent-ink); }
+  .view-live-demo .copilot-panel-footer { margin-top: auto; display: grid; gap: 13px; }
+  .view-live-demo .copilot-voice { position: static; display: flex; justify-content: flex-start; align-items: center; gap: 10px; padding: 0 12px; width: 100%; background: var(--soft-green); color: var(--accent-ink); box-shadow: none; font: inherit; font-weight: var(--weight-emphasis); }
+  .view-live-demo .copilot-voice span { display: inline; }
+  .view-live-demo .driver-tabbar { position: relative; inset: auto; transform: none; width: 100%; box-shadow: none; border-radius: 18px; }
+  .view-live-demo .driver-tabbar button[aria-current=page]:hover { border-color: transparent; }
+}

@@ -60,6 +60,8 @@ public final class NativeDriverMap extends FrameLayout {
     private Runnable openAction, locateAction;
     private boolean diagram = true, explicitMode, manual, routing;
     private boolean immersive;
+    private float demoProgress = -1;
+    private boolean demoRoute, demoOffline;
     private volatile boolean closed;
     private volatile int routeVersion;
     private final DriveApi tilesSource;
@@ -178,6 +180,25 @@ public final class NativeDriverMap extends FrameLayout {
     public boolean isZoneDiagram() { return diagram; }
     boolean uses2Gis() { return tilesSource != null; }
 
+    void showDemoRoute(boolean connected) {
+        demoRoute = true;
+        demoOffline = !connected;
+        setImmersive(true);
+        showRealMap();
+        if (connected && pickup != null && destination != null) requestRoute();
+        else showMessage("Демо · схема маршрута");
+    }
+
+    void setDemoProgress(float progress) {
+        demoProgress = Math.max(0, Math.min(1, progress));
+        surface.invalidate();
+    }
+
+    void fitDemoRoute() {
+        if (pickup != null && destination != null)
+            surface.fit(pickup, destination, road == null ? Collections.emptyList() : road.points);
+    }
+
     public void showRealMap() {
         explicitMode = true;
         switchMode(false);
@@ -285,13 +306,14 @@ public final class NativeDriverMap extends FrameLayout {
         openButton.setVisibility(compact && openAction != null ? VISIBLE : GONE);
         boolean tools = !compact && !diagram;
         zoomControls.setVisibility(tools ? VISIBLE : GONE);
-        routeControls.setVisibility(tools ? VISIBLE : GONE);
-        credits.setVisibility(diagram ? GONE : VISIBLE);
+        routeControls.setVisibility(tools && !demoRoute ? VISIBLE : GONE);
+        credits.setVisibility(diagram || demoOffline ? GONE : VISIBLE);
         routeButton.setText(routing ? "Строим…" : "Маршрут");
         routeButton.setEnabled(!routing && start() != null && end() != null);
         routeButton.setAlpha(routeButton.isEnabled() ? 1f : .62f);
         message.setVisibility(!diagram && message.length() > 0 ? VISIBLE : GONE);
         String description = tilesSource == null ? "Карта OpenStreetMap" : "Карта 2ГИС";
+        if (demoOffline) description = "Схема демо-маршрута без сети";
         if (diagram) {
             StringBuilder summary = new StringBuilder("Схема зон спроса");
             int count = 0;
@@ -560,9 +582,19 @@ public final class NativeDriverMap extends FrameLayout {
             if (closed) return;
             if (diagram) drawDiagram(canvas);
             else {
-                drawTiles(canvas);
+                if (demoOffline) drawDemoGrid(canvas);
+                else drawTiles(canvas);
                 drawMapData(canvas);
             }
+        }
+
+        private void drawDemoGrid(Canvas canvas) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.argb(50, Color.red(muted), Color.green(muted), Color.blue(muted)));
+            int gap = dp(18);
+            for (int x = gap / 2; x < getWidth(); x += gap)
+                for (int y = gap / 2; y < getHeight(); y += gap)
+                    canvas.drawCircle(x, y, dp(1), paint);
         }
 
         private void drawDiagram(Canvas canvas) {
@@ -710,16 +742,52 @@ public final class NativeDriverMap extends FrameLayout {
             }
             marker(canvas, prospectPoint, 0xff96ea28, "Спрос");
             if (road != null) drawRoad(canvas);
+            else if (demoProgress >= 0 && pickup != null && destination != null) {
+                paint.setColor(green);
+                paint.setStrokeWidth(dp(3));
+                paint.setPathEffect(new android.graphics.DashPathEffect(new float[]{dp(6), dp(6)}, 0));
+                canvas.drawLine(screenX(pickup), screenY(pickup), screenX(destination), screenY(destination), paint);
+                paint.setPathEffect(null);
+            }
             marker(canvas, start(), green, "Подача");
             marker(canvas, end(), ink, "Назначение");
             marker(canvas, current, 0xff2464b6, "Вы");
-            if (!compact && road == null) {
+            if (demoProgress >= 0 && pickup != null && destination != null) {
+                List<Point> points = road == null ? java.util.Arrays.asList(pickup, destination) : road.points;
+                double index = (points.size() - 1) * demoProgress;
+                Point from = points.get((int) Math.floor(index)), to = points.get((int) Math.ceil(index));
+                double part = index - Math.floor(index);
+                Point point = Point.valid(from.latitude + part * (to.latitude - from.latitude),
+                        from.longitude + part * (to.longitude - from.longitude));
+                if (point != null) drawDemoCar(canvas, point, from, to);
+            }
+            if (!compact && road == null && !demoRoute) {
                 float cx = getWidth() / 2f, cy = getHeight() / 2f;
                 paint.setStrokeWidth(dp(2));
                 paint.setColor(0x9942594c);
                 canvas.drawLine(cx - dp(7), cy, cx + dp(7), cy, paint);
                 canvas.drawLine(cx, cy - dp(7), cx, cy + dp(7), paint);
             }
+        }
+
+        private void drawDemoCar(Canvas canvas, Point point, Point from, Point to) {
+            float px = screenX(point), py = screenY(point);
+            paint.setColor(Color.WHITE);
+            canvas.drawCircle(px, py, dp(14), paint);
+            paint.setColor(0xff96ea28);
+            canvas.drawCircle(px, py, dp(12), paint);
+            float angle = (float) Math.toDegrees(Math.atan2(screenX(to) - screenX(from), screenY(from) - screenY(to)));
+            canvas.save();
+            canvas.rotate(angle, px, py);
+            path.reset();
+            path.moveTo(px, py - dp(7));
+            path.lineTo(px + dp(6), py + dp(6));
+            path.lineTo(px, py + dp(3));
+            path.lineTo(px - dp(6), py + dp(6));
+            path.close();
+            paint.setColor(0xff146414);
+            canvas.drawPath(path, paint);
+            canvas.restore();
         }
 
         private void drawRoad(Canvas canvas) {

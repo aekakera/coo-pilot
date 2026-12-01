@@ -12,12 +12,14 @@ from backend.drive_copilot.main import create_app
 
 def test_2gis_tile_is_served_without_exposing_key(tmp_path, monkeypatch):
     monkeypatch.setenv("DRIVE_2GIS_RASTER_KEY", "private-test-key")
-    tile = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + pack(">II", 256, 256)
+    header = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+    tile = header + pack(">II", 256, 256)
+    hd_tile = header + pack(">II", 512, 512)
     urls = []
 
     def open_tile(request, timeout):
         urls.append(request.full_url)
-        return io.BytesIO(tile)
+        return io.BytesIO(hd_tile if '/online_hd/' in request.full_url else tile)
 
     monkeypatch.setattr("backend.drive_copilot.main.urlopen", open_tile)
     with TestClient(create_app(tmp_path / "raster.sqlite")) as client:
@@ -26,9 +28,12 @@ def test_2gis_tile_is_served_without_exposing_key(tmp_path, monkeypatch):
         assert "private-test-key" not in state.text
         assert client.get("/api/map/tiles/13/8192/0.png").status_code == 404
         result = client.get("/api/map/tiles/13/7048/2283.png")
+        hd = client.get("/api/map/tiles/13/7048/2283.png?hd=1")
     assert result.content == tile
     assert result.headers["content-type"] == "image/png"
-    assert urls == ["https://tile0.maps.2gis.com/v2/tiles/online_sd/13/7048/2283.png?key=private-test-key"]
+    assert hd.content == hd_tile and hd.headers["content-type"] == "image/png"
+    assert urls == [f"https://tile0.maps.2gis.com/v2/tiles/{tileset}/13/7048/2283.png?key=private-test-key"
+                    for tileset in ('online_sd', 'online_hd')]
 
 
 def test_official_start_selection_is_ignored_in_public_demo(tmp_path, monkeypatch):

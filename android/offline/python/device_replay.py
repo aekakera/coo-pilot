@@ -3,31 +3,23 @@
 import asyncio
 import json
 import os
-import re
 from datetime import date
-from decimal import Decimal
 from pathlib import Path
 from threading import RLock
 
 from backend.drive_copilot import ai, analytics
 from backend.drive_copilot.commands import parse_command
 from backend.drive_copilot.data import ROOT, DatasetError, Store
+from backend.drive_copilot.demo_scene import SceneError
 from backend.drive_copilot.rules import Rules
 from backend.drive_copilot.simulator import Replay, real_time
 
 SESSION_ID = "android-device"
 DIAGNOSTICS = {
     "demo_only": False, "map_provider": "osm", "llm": [], "stt": ["vosk"],
-    "tts": ["vits"], "languages": ["ru"], "local": True,
+    "tts": ["supertonic"], "languages": ["ru"], "local": True,
 }
 PROFILE_FIELDS = {"min_fare", "max_pickup_km", "excluded_zones", "cost_per_km", "earnings_goal", "stt_provider"}
-
-
-def tts_words(text):
-    from num2words import num2words
-
-    words = text.casefold().replace("₽", " рублей").replace("%", " процентов").replace(" км", " километров")
-    return re.sub(r"[0-9]+(?:[.,][0-9]+)?", lambda m: num2words(Decimal(m[0].replace(",", ".")), lang="ru"), words)
 
 
 class DeviceReplay:
@@ -52,6 +44,8 @@ class DeviceReplay:
 
     def configure_assistant(self, key):
         with self.lock:
+            self.replay.dialogue.clear()
+            self.replay.scene.dialogue.clear()
             if key:
                 os.environ["GIGACHAT_AUTH_KEY"] = key
             else:
@@ -75,7 +69,11 @@ class DeviceReplay:
                 self.replay.tick()
                 focus = self.replay.command_order()
                 order_id = order_id or (focus["order_id"] if focus else None)
-                intent, answer = self.gigachat.run(ai.assistant_message(text, read_shift=True))
+                intent, answer = self.gigachat.run(ai.assistant_message(
+                    text, read_shift=True, dialogue=tuple(self.replay.dialogue),
+                ))
+                if answer and self.replay.shift["demo"]:
+                    self.replay.dialogue.append((text, answer))
                 if intent is None and not answer:
                     answer = "GigaChat сейчас недоступен. Повторите вопрос, когда будет связь."
             elif not connected and intent is None:
@@ -95,6 +93,39 @@ class DeviceReplay:
         with self.lock:
             self.replay.playback(action, speed)
             return self.state()
+
+    def scene(self, action, payload, online):
+        data = json.loads(payload) if payload else {}
+        with self.lock:
+            scene = self.replay.scene
+            cost = self.replay.profile.cost_per_km
+            try:
+                if action == 'start':
+                    scene.start()
+                    self.replay.playback('pause', None)
+                elif action == 'accept':
+                    scene.accept(data['order_id'], cost)
+                elif action == 'voice':
+                    scene.automatic_replies(data['automatic_replies'])
+                elif action == 'command':
+                    text = ' '.join(data['text'].split())
+                    if not text or len(text) > 240:
+                        raise SceneError('Введите вопрос или команду до 240 символов.')
+                    real_time(data.get('real_ts'))
+                    intent, answer = parse_command(text), None
+                    if intent is None and online and ai.general_questions_available():
+                        intent, answer = self.gigachat.run(ai.assistant_message(
+                            text, read_shift=True, dialogue=tuple(scene.dialogue),
+                        ))
+                    if answer:
+                        scene.dialogue.append((text, answer))
+                    return json.dumps(scene.command(text, intent, answer or 'GigaChat недоступен. Попробуйте ещё раз.',
+                                                    data.get('order_id'), cost), ensure_ascii=False)
+                elif action != 'state':
+                    raise SceneError('Неизвестное действие демосцены.')
+            except SceneError as error:
+                return json.dumps({'error': str(error)}, ensure_ascii=False)
+            return json.dumps(scene.project(cost), ensure_ascii=False)
 
     def profile(self, raw):
         data = json.loads(raw)
@@ -126,7 +157,9 @@ class DeviceReplay:
     def shift(self, dataset, shift_id):
         with self.lock:
             selected = self.store.select_shift(dataset, shift_id)
+            scene = self.replay.scene
             self.replay = Replay(self.store, self.rules, SESSION_ID, selected, self.replay.profile)
+            self.replay.scene = scene
             pending = self.selection.with_suffix(".tmp")
             pending.write_text(json.dumps({"dataset": dataset, "shift_id": shift_id}), encoding="utf-8")
             pending.replace(self.selection)
@@ -139,11 +172,17 @@ class DeviceReplay:
 
     def validate_speech(self, speech_id):
         with self.lock:
+            if speech_id.startswith('scene-'):
+                return self.replay.scene.check_speech(speech_id)
             return self.replay.check_speech(speech_id)
 
     def mark_speech_started(self, speech_id, real_ts):
         with self.lock:
-            self.replay.start_speech(speech_id, real_time(real_ts))
+            at = real_time(real_ts)
+            if speech_id.startswith('scene-'):
+                self.replay.scene.start_speech(speech_id, at.isoformat(timespec='milliseconds'))
+            else:
+                self.replay.start_speech(speech_id, at)
 
     def log(self):
         with self.lock:

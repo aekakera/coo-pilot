@@ -35,9 +35,10 @@ def test_protected_preview_still_requires_code(tmp_path):
 
 
 def test_simulator_sends_microphone_check_to_gigachat(tmp_path, monkeypatch):
-    async def answer(text, *, read_shift):
+    async def answer(text, *, read_shift, dialogue):
         assert text == "Алло, меня слышно?"
         assert read_shift
+        assert dialogue == ()
         return None, "Да, я вас слышу. Чем помочь?"
 
     monkeypatch.setenv("GIGACHAT_AUTH_KEY", "test-only")
@@ -54,6 +55,32 @@ def test_simulator_sends_microphone_check_to_gigachat(tmp_path, monkeypatch):
         question = client.post("/api/command", json={"text": "Почему небо голубое?"}).json()
         assert question["source"] == "unavailable"
         assert "GigaChat не подключён" in question["text"]
+
+
+def test_gigachat_followups_keep_three_turns_in_the_current_demo_shift(tmp_path, monkeypatch):
+    observed = []
+
+    async def answer(text, *, read_shift, dialogue):
+        observed.append(dialogue)
+        return None, f"Ответ на вопрос: {text}"
+
+    monkeypatch.setenv("GIGACHAT_AUTH_KEY", "test-only")
+    monkeypatch.setattr(ai, "assistant_message", answer)
+    address = "https://demo.test"
+    preview = DemoAccess(create_app(tmp_path / "test.sqlite", demo_only=True), code=None)
+    with TestClient(preview, base_url=address) as driver, TestClient(preview, base_url=address) as visitor:
+        driver.get("/api/state")
+        visitor.get("/api/state")
+        questions = ["Почему небо голубое?", "А если вечером?", "И над морем?", "А в горах?", "И ночью?"]
+        for question in questions:
+            assert driver.post("/api/command", json={"text": question}).json()["source"] == "gigachat"
+        assert observed[0] == ()
+        assert observed[-1] == tuple((q, f"Ответ на вопрос: {q}") for q in questions[1:4])
+        visitor.post("/api/command", json={"text": questions[0]}).raise_for_status()
+        assert observed[-1] == ()
+        driver.post("/api/playback", json={"action": "restart"}).raise_for_status()
+        driver.post("/api/command", json={"text": questions[0]}).raise_for_status()
+        assert observed[-1] == ()
 
 
 def test_connected_demo_keeps_simulator_result_when_gigachat_cannot_confirm(tmp_path, monkeypatch):

@@ -39,7 +39,7 @@ class DriveApi {
     private static final int IMPORT_TIMEOUT = 180_000;
     private static final Pattern SESSION_COOKIE =
             Pattern.compile("^(drive_access|drive_session)=([a-zA-Z0-9_-]{16,128})(?:;|$)");
-    private static final Pattern SPEECH_ID = Pattern.compile("[a-f0-9]{32}");
+    private static final Pattern SPEECH_ID = Pattern.compile("(?:scene-)?[a-f0-9]{32}");
     private static final String JSON = "application/json";
     private static final String WAV = "audio/wav";
 
@@ -93,6 +93,17 @@ class DriveApi {
         return jsonRequest("command", fields("text", text, "order_id", orderId, "real_ts", realTs));
     }
 
+    JSONObject scene(String action, JSONObject payload) throws IOException {
+        switch (action) {
+            case "state": return jsonRequest("scene", null);
+            case "start": return jsonRequest("scene/start", new JSONObject());
+            case "voice":
+            case "accept":
+            case "command": return jsonRequest("scene/" + action, payload);
+            default: throw new IOException("Неизвестное действие демосцены.");
+        }
+    }
+
     JSONObject playback(String action, double speed) throws IOException {
         return jsonRequest("playback", fields("action", action, "speed", speed));
     }
@@ -124,7 +135,7 @@ class DriveApi {
     }
 
     byte[] mapTile(String key) throws IOException {
-        return request("map/tiles/" + key + ".png", null, "image/png", 512 * 1024, 10_000).body;
+        return request("map/tiles/" + key + ".png?hd=1", null, "image/png", 512 * 1024, 10_000).body;
     }
 
     byte[] exportLog() throws IOException {

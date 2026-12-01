@@ -38,7 +38,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 final class DriverVoice {
-    enum State { IDLE, STARTING, WAITING_WAKE, LISTENING, CAPTURING, TRANSCRIBING, SPEAKING }
+    enum State { IDLE, STARTING, WAITING_WAKE, LISTENING, CAPTURING, TRANSCRIBING, THINKING, PREPARING_REPLY, SPEAKING }
 
     interface Listener {
         void onVoiceState(State state);
@@ -70,6 +70,7 @@ final class DriverVoice {
     private final LocalSpeech localSpeech;
     private volatile Capture mic;
     private volatile Playback reply;
+    private volatile boolean awaitingReply;
     private volatile long echoUntil;
     private volatile boolean closed;
     private volatile String recognitionProvider = "auto";
@@ -146,7 +147,13 @@ final class DriverVoice {
     private void enqueue(Playback clip, String text) {
         stopSpeaking();
         reply = clip;
+        publish();
         clip.work = replies.submit(() -> prepare(clip, text));
+    }
+
+    void setAwaitingReply(boolean awaiting) {
+        awaitingReply = awaiting;
+        publish();
     }
 
     void stopSpeaking() {
@@ -170,7 +177,10 @@ final class DriverVoice {
         if (closed) return;
         Playback clip = reply;
         Capture source = mic;
-        State next = clip != null && clip.audible ? State.SPEAKING : source != null ? source.state : State.IDLE;
+        State next;
+        if (clip != null) next = clip.audible ? State.SPEAKING : State.PREPARING_REPLY;
+        else if (awaitingReply) next = State.THINKING;
+        else next = source != null ? source.state : State.IDLE;
         if (next == published) return;
         published = next;
         listener.onVoiceState(next);
@@ -245,7 +255,7 @@ final class DriverVoice {
                     captureError(source, SILENCED);
                     return;
                 }
-                if (source.transcribing || echoBlocked()) {
+                if (source.transcribing || awaitingReply || echoBlocked()) {
                     if (vad.capturing()) captureState(source, source.transcribing && !source.waitingForWake
                             ? State.TRANSCRIBING : source.idleState());
                     vad.reset();
@@ -339,7 +349,11 @@ final class DriverVoice {
                 ui.post(() -> {
                     if (mic != source) return;
                     source.transcribing = false;
-                    if (wakeCheck != source.waitingForWake) return;
+                    if (awaitingReply || wakeCheck != source.waitingForWake) {
+                        source.state = source.idleState();
+                        publish();
+                        return;
+                    }
                     if (wakeCheck) {
                         if (error != null) captureError(source, error);
                         else if (recognized != null) {

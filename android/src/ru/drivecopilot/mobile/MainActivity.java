@@ -59,7 +59,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     private static final Locale RU = new Locale("ru", "RU");
     private static final JSONObject EMPTY = new JSONObject();
 
-    private enum Screen { LIVE, MY_ORDERS, PROFILE, ORDERS, MAP, ASSISTANT, HISTORY, SETTINGS, RECORDS, ORDER, BID, ALERTS, FILTERS, VOICE, SHIFT }
+    private enum Screen { LIVE, MY_ORDERS, PROFILE, ORDERS, MAP, ASSISTANT, HISTORY, SETTINGS, RECORDS, ORDER, BID, ALERTS, FILTERS, VOICE, SHIFT, DEMO, RIDE }
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private final Runnable pollTask = this::refresh;
@@ -77,6 +77,11 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     private DriverVoice.State voiceState = DriverVoice.State.IDLE;
     private DriverUi ui;
     private JSONObject state;
+    private JSONObject scene;
+    private boolean sceneAssistant, sceneUnavailable;
+    private Screen sceneChatBack = Screen.DEMO;
+    private DemoSceneView.Ride demoRide;
+    private TextView sceneChatTimer;
     private JSONObject analytics;
     private String reportPeriod = "day", reportKey = "", loadingReportKey = "";
     private Screen screen = Screen.LIVE, orderBack = Screen.ORDERS;
@@ -111,6 +116,8 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             screen = Screen.valueOf(saved.getString("screen", "LIVE"));
             orderId = saved.getString("order");
             bid = saved.getInt("bid");
+            sceneAssistant = saved.getBoolean("sceneAssistant");
+            sceneChatBack = Screen.valueOf(saved.getString("sceneChatBack", "DEMO"));
         }
         boolean embedded = getApplication() instanceof DriveApi.DeviceProvider;
         String server = embedded && !preferences.getBoolean("offline_server_enabled", false) ? null
@@ -125,6 +132,8 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         voice.setSpeaker(preferences.getInt("voice_speaker", 0));
         voiceState = DriverVoice.State.IDLE;
         state = null;
+        scene = null;
+        sceneUnavailable = false;
         analytics = null;
         reportKey = loadingReportKey = "";
         pending = false;
@@ -171,6 +180,8 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         out.putString("screen", screen.name());
         out.putString("order", orderId);
         out.putInt("bid", bid);
+        out.putBoolean("sceneAssistant", sceneAssistant);
+        out.putString("sceneChatBack", sceneChatBack.name());
         super.onSaveInstanceState(out);
     }
 
@@ -179,12 +190,21 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         if (!foreground || destroyed || polling || pending) return;
         polling = true;
         DriveApi client = api;
+        boolean fetchScene = !sceneUnavailable && (scene == null || sceneScreen() || screen == Screen.VOICE);
         network.execute(() -> {
             try {
                 JSONObject projection = client.state();
+                JSONObject updatedScene = null;
+                if (fetchScene) {
+                    try { updatedScene = client.scene("state", null); }
+                    catch (java.io.IOException ignored) { /* Older servers only expose the archived shift. */ }
+                }
+                JSONObject currentScene = updatedScene;
                 main.post(() -> {
                     if (destroyed || api != client) return;
                     polling = false;
+                    if (currentScene != null) applyScene(currentScene);
+                    else if (fetchScene && scene == null) sceneUnavailable = true;
                     applyState(projection);
                     schedulePoll();
                 });
@@ -206,7 +226,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     private void schedulePoll() {
         main.removeCallbacks(pollTask);
         if (foreground && !destroyed)
-            main.postDelayed(pollTask, !online ? 3800 : state != null && state.optBoolean("playing") ? 1000 : 4200);
+            main.postDelayed(pollTask, !online ? 3800 : sceneScreen() || state != null && state.optBoolean("playing") ? 850 : 4200);
     }
 
     private void applyState(JSONObject projection) {
@@ -227,7 +247,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
                 }
             }, 350);
         }
-        if (foreground && voiceState != DriverVoice.State.SPEAKING && voiceState != DriverVoice.State.CAPTURING) {
+        if (foreground && !sceneScreen() && canAnnounce()) {
             JSONArray available = array(projection, "speech");
             JSONObject latest = null;
             for (int i = 0; i < available.length(); i++) {
@@ -237,6 +257,60 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
                 latest = item;
             }
             speak(latest);
+        }
+    }
+
+    private boolean canAnnounce() {
+        return voiceState == DriverVoice.State.IDLE || voiceState == DriverVoice.State.WAITING_WAKE || voiceState == DriverVoice.State.LISTENING;
+    }
+
+    private boolean sceneScreen() {
+        return screen == Screen.DEMO || screen == Screen.RIDE || (screen == Screen.ASSISTANT && sceneAssistant);
+    }
+
+    private boolean sceneActive() {
+        return scene != null && (scene.optBoolean("running") || scene.optJSONObject("trip") != null);
+    }
+
+    private void applyScene(JSONObject projection) {
+        JSONObject prior = scene == null ? null : scene.optJSONObject("trip");
+        scene = projection;
+        JSONObject ride = projection.optJSONObject("trip");
+        if ((screen == Screen.DEMO || screen == Screen.ASSISTANT && sceneAssistant) && prior == null && ride != null) {
+            navigate(Screen.RIDE);
+        } else if (state != null && (sceneScreen() || screen == Screen.LIVE)) {
+            updateContent(false);
+        }
+        if (foreground && sceneScreen() && canAnnounce()) {
+            JSONArray speech = array(projection, "speech");
+            if (speech.length() > 0) speak(speech.optJSONObject(speech.length() - 1));
+        }
+    }
+
+    private void openScene() {
+        if (pending) return;
+        if (sceneActive()) {
+            navigate(scene.optJSONObject("trip") == null ? Screen.DEMO : Screen.RIDE);
+            return;
+        }
+        request(client -> client.scene("start", null), projection -> {
+            voice.stopSpeaking();
+            applyScene(projection);
+            navigate(Screen.DEMO);
+        }, true);
+    }
+
+    private void acceptSceneOrder(String order) {
+        request(client -> client.scene("accept", new JSONObject().put("order_id", order)), this::applyScene, true);
+    }
+
+    private void openSceneAssistant(boolean listen) {
+        sceneChatBack = screen == Screen.RIDE || scene != null && scene.optJSONObject("trip") != null ? Screen.RIDE : Screen.DEMO;
+        sceneAssistant = true;
+        navigate(Screen.ASSISTANT);
+        if (listen) {
+            if (voice.isListening()) startMic();
+            else toggleMic();
         }
     }
 
@@ -254,12 +328,16 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
                     if (destroyed || client != api) return;
                     if (busy) pending = false;
                     done.finish(result);
+                    if (busy) voice.setAwaitingReply(false);
                     schedulePoll();
                 });
             } catch (Exception problem) {
                 main.post(() -> {
                     if (destroyed || client != api) return;
-                    if (busy) pending = false;
+                    if (busy) {
+                        pending = false;
+                        voice.setAwaitingReply(false);
+                    }
                     notifyError(message(problem, "Не удалось выполнить запрос."));
                     schedulePoll();
                 });
@@ -281,13 +359,18 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     }
 
     private void command(String text, String target, String endedAt) {
-        if (pending) {
+        if (destroyed || pending) {
             notifyError("Предыдущая команда ещё выполняется.");
             return;
         }
-        request(client -> client.command(text, target, endedAt), result -> {
+        voice.stopSpeaking();
+        voice.setAwaitingReply(true);
+        boolean demo = sceneScreen();
+        request(client -> demo ? client.scene("command", new JSONObject().put("text", text).put("order_id", target).put("real_ts", endedAt))
+                : client.command(text, target, endedAt), result -> {
             reply = result.optString("text", "");
-            notifyResult(reply);
+            if (screen != Screen.ASSISTANT) notifyResult(reply);
+            if (demo && result.optJSONObject("scene") != null) applyScene(result.optJSONObject("scene"));
             speak(result.optJSONObject("speech"));
             updateContent(true, screen != Screen.ASSISTANT);
             if (screen == Screen.ASSISTANT) {
@@ -372,6 +455,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
 
     private void navigate(Screen next) {
         if (next == screen) return;
+        if (next != Screen.ASSISTANT && next != Screen.VOICE) sceneAssistant = false;
         screen = next;
         refreshHeader();
         refreshFooter();
@@ -379,6 +463,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         scroll.scrollTo(0, 0);
         updateContent(true, false);
         ui.enter(body);
+        if (sceneScreen()) refresh();
     }
 
     private void openOrder(JSONObject order) {
@@ -407,7 +492,9 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             case MY_ORDERS: title = "Ваши заказы"; break;
             case PROFILE: title = "Профиль водителя"; break;
             case MAP: title = "Карта"; break;
-            case ASSISTANT: title = "Drivee AI"; break;
+            case ASSISTANT: title = sceneAssistant ? "Копилот" : "Drivee AI"; break;
+            case DEMO: title = "Симуляция"; break;
+            case RIDE: title = "Поездка"; break;
             case HISTORY: title = "Аналитика"; break;
             case RECORDS: title = "История и журнал"; break;
             case SETTINGS: title = "Настройки"; break;
@@ -424,6 +511,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         LinearLayout.LayoutParams fill = new LinearLayout.LayoutParams(0, WRAP, 1);
         fill.leftMargin = ui.dp(isTab() ? 0 : 9);
         header.addView(heading, fill);
+        if (screen == Screen.DEMO || screen == Screen.RIDE) header.addView(ui.text("DEMO", 12, ui.muted, true));
         if (screen == Screen.ORDERS) {
             LinearLayout assistant = ui.row();
             assistant.setMinimumHeight(ui.dp(48));
@@ -609,14 +697,20 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         switch (screen) {
             case LIVE: return screen + "|" + object(state, "shift").optString("shift_id")
                     + "|" + state.optBoolean("playing") + "|" + (state.optDouble("progress") >= 1)
-                    + "|" + array(state, "orders").length() + "|" + object(state, "stats").optString("earnings");
+                    + "|" + array(state, "orders").length() + "|" + object(state, "stats").optString("earnings")
+                    + "|" + sceneUnavailable + "|" + sceneActive() + "|" + (scene != null && scene.optJSONObject("trip") != null);
             case MY_ORDERS: return screen + "|" + array(state, "history") + "|" + array(state, "orders");
             case ORDERS: return screen + "|" + state.optBoolean("playing") + "|" + (state.optDouble("progress", 0) >= 1)
                     + "|" + array(state, "orders") + "|" + array(state, "notifications").length()
                     + "|" + object(state, "stats").optDouble("earnings", 0)
                     + "|" + object(state, "cockpit").optInt("goal") + "|" + object(object(state, "cockpit"), "zone")
                     + "|" + object(state, "recommendation").optString("order_id");
-            case ASSISTANT: return screen + "|" + array(state, "history") + "|" + reply;
+            case ASSISTANT: return screen + "|" + (sceneAssistant ? array(scene, "chat") + "|" +
+                    object(object(scene, "trip"), "order").optString("order_id") : array(state, "history") + "|" + reply);
+            case DEMO: return scene == null ? screen.name() : screen + "|" + scene.optBoolean("running") + "|" +
+                    scene.optInt("completed") + "|" + object(object(scene, "trip"), "order").optString("order_id") + "|" + DemoSceneView.offersKey(scene);
+            case RIDE: return screen + "|" + object(object(scene, "trip"), "order").optString("order_id") + "|" +
+                    object(object(scene, "last_trip"), "order").optString("order_id");
             case MAP: return screen + "|" + array(state, "demand").toString() + mapOrder() + "|" + state.optString("zone");
             case ORDER: return screen + "|" + orderId + "|" + selected;
             case BID: return screen + "|" + orderId + "|" + (selected == null ? "gone" : selected.optString("decision"));
@@ -646,6 +740,10 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             if (shiftClock != null && state != null)
                 shiftClock.setText(screen == Screen.ORDERS ? feedClock() : shiftTime());
             if (elapsedLabel != null) elapsedLabel.setText(elapsedText());
+            if (screen == Screen.RIDE && demoRide != null && scene != null && scene.optJSONObject("trip") != null)
+                demoRide.update(scene.optJSONObject("trip").optInt("remaining_s"));
+            if (screen == Screen.ASSISTANT && sceneAssistant && sceneChatTimer != null)
+                sceneChatTimer.setText(DemoSceneView.time(object(scene, "trip").optInt("remaining_s")));
             if (screen == Screen.ORDERS && map != null) map.setProjection(state, state.optJSONObject("recommendation"));
             if (showLive && map != null) {
                 map.setProjection(state, state.optJSONObject("recommendation"));
@@ -671,6 +769,8 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         liveSheet = null;
         shiftClock = null;
         elapsedLabel = null;
+        demoRide = null;
+        sceneChatTimer = null;
         body.removeAllViews();
         if (state == null && screen != Screen.SETTINGS) {
             placeholder(attempted ? "Не удалось открыть смену" : "Открываем смену…", connectionError);
@@ -684,6 +784,8 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
                 case ORDERS: showFeed(); break;
                 case MAP: showMap(); break;
                 case ASSISTANT: showAssistant(); break;
+                case DEMO: showDemo(); break;
+                case RIDE: showDemoRide(); break;
                 case ORDER: showOrder(); break;
                 case BID: showBid(); break;
                 case ALERTS: showAlerts(); break;
@@ -702,13 +804,13 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         boolean with2Gis = "2gis".equals(object(state, "diagnostics").optString("map_provider"));
         map = new NativeDriverMap(this, dark, true, with2Gis ? api : null);
         map.setImmersive(true);
-        map.setProjection(state, state.optJSONObject("recommendation"));
+        map.setProjection(state, demoLanding() ? null : state.optJSONObject("recommendation"));
         map.setLocateAction(this::requestLocation);
         if (lastLocation != null) map.setLocation(lastLocation.getLatitude(), lastLocation.getLongitude());
         setLiveMapMode();
         liveStage.addView(map, new FrameLayout.LayoutParams(MATCH, MATCH));
 
-        TextView mark = ui.text("coo-pilot", 19, Color.WHITE, true);
+        TextView mark = ui.text(demoLanding() ? "Эфир · DEMO" : "coo-pilot", 19, Color.WHITE, true);
         mark.setPadding(ui.dp(13), ui.dp(9), ui.dp(13), ui.dp(9));
         mark.setBackground(ui.shape(0xff1e1e1e, 23, false));
         placeOnLive(mark, WRAP, WRAP, Gravity.TOP | Gravity.START, 14, 13, 0, 0);
@@ -750,13 +852,13 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         assistant.addView(micIcon, new LinearLayout.LayoutParams(ui.dp(23), ui.dp(23)));
         micLabel = ui.text("", 12, ui.accentText, true);
         micButton = assistant;
-        ui.tappable(assistant, ui.accent, 17, false, this::toggleMic);
-        assistant.setOnLongClickListener(v -> { navigate(Screen.ASSISTANT); return true; });
+        ui.tappable(assistant, ui.accent, 17, false, () -> { if (demoLanding() && sceneActive()) openSceneAssistant(true); else toggleMic(); });
+        assistant.setOnLongClickListener(v -> { if (demoLanding() && sceneActive()) openSceneAssistant(false); else navigate(Screen.ASSISTANT); return true; });
         assistant.setTooltipText("Удерживайте, чтобы открыть чат");
         assistant.setElevation(ui.dp(12));
         placeOnLive(assistant, ui.dp(52), ui.dp(52), Gravity.BOTTOM | Gravity.END, 0, 0, 14, wide ? 80 : 270);
         updateVoiceView();
-        maybeExplainLocation();
+        if (!demoLanding()) maybeExplainLocation();
     }
 
     private void setLiveMapMode() {
@@ -816,6 +918,16 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         LinearLayout.LayoutParams bar = new LinearLayout.LayoutParams(ui.dp(40), ui.dp(4));
         bar.gravity = Gravity.CENTER_HORIZONTAL;
         liveSheet.addView(handle, bar);
+        if (demoLanding()) {
+            boolean inTrip = scene != null && scene.optJSONObject("trip") != null;
+            ui.add(liveSheet, ui.text("Демосмена", 27, ui.text, true), 14);
+            ui.add(liveSheet, ui.text(inTrip ? "Поездка продолжается. Помощник доступен в пути." :
+                    "Дождитесь заказа и примите его. Демо-поездка займёт около минуты.", 14, ui.muted, false), 5);
+            ui.add(liveSheet, ui.button(inTrip ? "Вернуться к поездке" : sceneActive() ? "Открыть симуляцию" : "Начать симуляцию",
+                    true, this::openScene), 12);
+            ui.add(liveSheet, ui.button("Архивные заказы", false, () -> navigate(Screen.ORDERS)), 6);
+            return;
+        }
         boolean playing = state.optBoolean("playing"), finished = state.optDouble("progress") >= 1;
         ui.add(liveSheet, ui.text(playing ? "Вы на линии" : finished ? "Смена завершена" : "Начать смену", 27, ui.text, true), 14);
         String detail = playing ? "Подбираем заказы по выгоде." : finished ? "Посмотрите итоги или повторите смену." : "Выйдите на линию, когда будете готовы.";
@@ -834,6 +946,35 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         ui.add(liveSheet, shortcuts, 10);
         String source = object(state, "shift").optBoolean("demo") ? "Демо · синтетические данные" : "Симуляция · данные кейса Drivee";
         ui.add(liveSheet, ui.text(source + " · " + time(state.optString("now")), 12, ui.muted, false), 10);
+    }
+
+    private boolean demoLanding() {
+        return !sceneUnavailable && state != null && object(state, "shift").optBoolean("demo") && !state.optBoolean("playing");
+    }
+
+    private void showDemo() {
+        if (scene == null) { placeholder("Открываем симуляцию…", ""); return; }
+        JSONObject trip = scene.optJSONObject("trip");
+        if (trip != null) setting("Вернуться к поездке", "", () -> navigate(Screen.RIDE));
+        else if (scene.optJSONObject("last_trip") != null)
+            setting("Последняя поездка", money(object(scene.optJSONObject("last_trip"), "order"), "price"), () -> navigate(Screen.RIDE));
+        DemoSceneView.offers(ui, body, scene, this::acceptSceneOrder);
+        ui.add(body, scene.optBoolean("running") ? ui.button("Копилот", false, () -> openSceneAssistant(false))
+                : ui.button("Начать симуляцию", true, this::openScene), 12);
+    }
+
+    private void showDemoRide() {
+        JSONObject active = scene == null ? null : scene.optJSONObject("trip");
+        JSONObject trip = active == null ? (scene == null ? null : scene.optJSONObject("last_trip")) : active;
+        if (trip == null) { placeholder("Поездка пока не началась", ""); return; }
+        boolean has2Gis = "2gis".equals(object(state, "diagnostics").optString("map_provider"));
+        map = new NativeDriverMap(this, dark, false, has2Gis ? api : null);
+        map.setProjection(null, trip.optJSONObject("order"));
+        ConnectivityManager manager = getSystemService(ConnectivityManager.class);
+        NetworkCapabilities networkCapabilities = manager == null ? null : manager.getNetworkCapabilities(manager.getActiveNetwork());
+        map.showDemoRoute(networkCapabilities != null && networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET));
+        demoRide = new DemoSceneView.Ride(ui, body, map, trip, active != null, () -> openSceneAssistant(true),
+                () -> openSceneAssistant(false), () -> navigate(Screen.DEMO));
     }
 
     private LinearLayout liveAction(String icon, String title, String hint, int background, int ink, Runnable action) {
@@ -1104,6 +1245,30 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     }
 
     private void showAssistant() {
+        if (sceneAssistant) {
+            JSONObject trip = scene == null ? null : scene.optJSONObject("trip");
+            if (trip != null) {
+                LinearLayout strip = panel(ui.soft);
+                LinearLayout line = ui.row();
+                TextView label = ui.text("Демо-поездка", 16, ui.accentInk, true);
+                line.addView(label, new LinearLayout.LayoutParams(0, WRAP, 1));
+                sceneChatTimer = ui.text(DemoSceneView.time(trip.optInt("remaining_s")), 18, ui.accentInk, true);
+                line.addView(sceneChatTimer);
+                ui.add(strip, line, 0);
+                JSONObject order = object(trip, "order");
+                ui.add(strip, ui.text(order.optString("pickup") + " → " + order.optString("destination"), 13, ui.muted, false), 3);
+                ui.add(body, strip, 3);
+            }
+            JSONArray messages = array(scene, "chat");
+            if (messages.length() == 0) heading("Чем помочь?", 14);
+            for (int i = 0; i < messages.length(); i++) {
+                JSONObject message = messages.optJSONObject(i);
+                if (message == null) continue;
+                boolean driver = "driver".equals(message.optString("speaker"));
+                addMessage(driver ? "Вы" : "Копилот", message.optString("text"), driver);
+            }
+            return;
+        }
         JSONArray history = array(state, "history");
         if (history.length() == 0 && reply.isEmpty()) {
             LinearLayout intro = ui.column();
@@ -1463,6 +1628,14 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             ui.add(body, ui.text("Микрофон ждёт слово «Копилот», пока приложение открыто.", 14, ui.muted, false), 8);
         }
         if (api.isLocal()) setting("GigaChat", api.hasAssistantKey() ? "Ключ сохранён" : "Подключить", this::assistantKeyDialog);
+        if (scene != null) setting("Автоматические реплики в демо", scene.optBoolean("automatic_replies") ? "Вкл." : "Выкл.", () -> {
+            boolean enabled = !scene.optBoolean("automatic_replies");
+            request(client -> client.scene("voice", new JSONObject().put("automatic_replies", enabled)), result -> {
+                applyScene(result);
+                if (!enabled) voice.stopSpeaking();
+                updateContent(true);
+            }, true);
+        });
         setting("Доступ к микрофону", checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                 ? "Разрешён" : "Проверить", () -> {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) toggleMic();
@@ -1561,7 +1734,11 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     }
 
     private void toggleMic() {
-        if (voiceState == DriverVoice.State.SPEAKING) {
+        if (voiceState == DriverVoice.State.THINKING) {
+            if (voice.isListening()) voice.stop();
+            return;
+        }
+        if (voiceState == DriverVoice.State.SPEAKING || voiceState == DriverVoice.State.PREPARING_REPLY) {
             voice.stopSpeaking();
             if (voice.isListening()) {
                 if (voiceState == DriverVoice.State.WAITING_WAKE) startMic();
@@ -1622,7 +1799,9 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
                 case LISTENING: button = "Микрофон включён"; break;
                 case CAPTURING: button = "Слышу вас"; break;
                 case TRANSCRIBING: button = "Распознаю команду…"; break;
-                case SPEAKING: button = "Помощник отвечает"; break;
+                case THINKING: button = "Готовлю ответ…"; break;
+                case PREPARING_REPLY: button = "Озвучиваю ответ…"; break;
+                case SPEAKING: button = "Прервать ответ"; break;
                 default: button = screen == Screen.BID ? "Скажите сумму ставки" : "Голосовой помощник";
             }
             micLabel.setText(button);
@@ -1631,7 +1810,8 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
                 micButton.setSelected(active);
                 ui.enter(micIcon);
             }
-            if (voiceState == DriverVoice.State.SPEAKING) micButton.setContentDescription("Прервать ответ");
+            if (voiceState == DriverVoice.State.SPEAKING || voiceState == DriverVoice.State.PREPARING_REPLY) micButton.setContentDescription("Прервать ответ");
+            else if (voiceState == DriverVoice.State.THINKING) micButton.setContentDescription(voice.isListening() ? "Выключить микрофон. " + button : button);
             else if (voiceState == DriverVoice.State.WAITING_WAKE) micButton.setContentDescription("Жду слово «Копилот». Нажмите, чтобы сказать команду");
             else if (voiceState != DriverVoice.State.IDLE) micButton.setContentDescription(wakeEnabled ? "Вернуться к ожиданию слова" : "Выключить микрофон. " + button);
             else micButton.setContentDescription("Включить микрофон");
@@ -1877,9 +2057,11 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             case BID: navigate(Screen.ORDER); break;
             case ORDER: navigate(orderBack); break;
             case FILTERS:
-            case VOICE:
             case RECORDS:
             case SHIFT: navigate(Screen.SETTINGS); break;
+            case VOICE: navigate(sceneAssistant ? Screen.ASSISTANT : Screen.SETTINGS); break;
+            case ASSISTANT: navigate(sceneAssistant ? sceneChatBack : Screen.LIVE); break;
+            case RIDE: if (demoRide == null || !demoRide.collapseMap()) navigate(Screen.DEMO); break;
             case SETTINGS: navigate(Screen.PROFILE); break;
             case LIVE: super.onBackPressed(); break;
             default: navigate(Screen.LIVE);

@@ -81,6 +81,36 @@ export interface Speech {
   expires_at: string | null
 }
 
+export interface SceneEvent {
+  id: number; pickup: string; destination: string; price: number; pickup_m: number;
+  distance_m: number; route_s: number; at_s: number | null;
+  pickup_lat: number | null; pickup_lon: number | null; destination_lat: number | null; destination_lon: number | null;
+}
+
+export type SceneOffer = Omit<SceneEvent, 'at_s'> & {
+  order_id: string; remaining_s: number; profit: number; profit_hour: number;
+}
+
+export interface SceneConfig {
+  arrival_min_s: number; arrival_max_s: number; offer_ttl_s: number; trip_s: number;
+  duration_s: number; max_offers: number; automatic_replies: boolean; orders: SceneEvent[];
+}
+
+export interface DemoTrip {
+  order: SceneOffer; started_at_s: number; ends_at_s: number;
+}
+
+export interface SceneState {
+  demo: true; run_id: string; running: boolean; elapsed_s: number; offers: SceneOffer[];
+  trip: (DemoTrip & { remaining_s: number }) | null; last_trip: DemoTrip | null;
+  earnings: number; completed: number; automatic_replies: boolean; speech: Speech[];
+  chat: { speaker: 'driver' | 'assistant'; text: string }[];
+}
+
+export interface SceneEditorState {
+  revision: number; config: SceneConfig; baseline: SceneConfig; prompt: string; scene: SceneState;
+}
+
 export interface State {
   shift: Shift
   now: string

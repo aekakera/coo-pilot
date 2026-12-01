@@ -73,7 +73,7 @@ class DemoAccess:
             if cross_site:
                 return await JSONResponse({"detail": "Недопустимый источник."}, 403)(scope, receive, send)
             length = conn.headers.get("content-length", "")
-            max_length = 600_000 if session and address == "/api/transcribe" else 4096
+            max_length = {"/api/transcribe": 600_000, "/api/scene/editor": 16_384}.get(address, 4096) if session else 4096
             if not length.isdigit() or int(length) > max_length:
                 return await JSONResponse({"detail": "Слишком большой запрос."}, 413)(scope, receive, send)
             if address == "/access":
