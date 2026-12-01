@@ -2,7 +2,7 @@
 
 ## GigaChat
 
-На сервере скопируйте `.env.example` в `.env` и задайте `GIGACHAT_AUTH_KEY`. Для личного проекта используются `GIGACHAT_SCOPE=GIGACHAT_API_PERS` и `GIGACHAT_MODEL=GigaChat-2`. Для автономного APK сохраните ключ в «Голос и язык → GigaChat». Клиент хранит ключ в зашифрованном виде на телефоне. [Получить ключ GigaChat](https://developers.sber.ru/docs/ru/gigachat/individuals-quickstart)
+На сервере скопируйте `.env.example` в `.env` и задайте `GIGACHAT_AUTH_KEY`. Для личного проекта используются `GIGACHAT_SCOPE=GIGACHAT_API_PERS` и `GIGACHAT_MODEL=GigaChat-2`. Android по умолчанию использует публичный сервер Drive Copilot. «Голос и язык → Свой ключ GigaChat» включает прямое подключение. Клиент хранит личный ключ в зашифрованном виде на телефоне. [Получить ключ GigaChat](https://developers.sber.ru/docs/ru/gigachat/individuals-quickstart)
 
 Соединение проверяется с сертификатом Минцифры из `config/gigachat-root.pem`. Если нужен другой доверенный PEM, укажите его через `GIGACHAT_CA_FILE`. После перезапуска проверьте модель в настройках помощника.
 

@@ -2,8 +2,11 @@ import json
 import random
 from datetime import UTC, datetime
 
+import httpx
 from fastapi.testclient import TestClient
 
+from android.offline.python.assistant_relay import AssistantRelay
+from android.offline.python.device_replay import DeviceReplay
 from backend.drive_copilot import ai
 from backend.drive_copilot.demo_scene import SceneRun
 from backend.drive_copilot.main import create_app
@@ -75,3 +78,60 @@ def test_scene_live_edits_authorize_speech_and_keep_archived_logs_separate(tmp_p
         assert accepted['trip']['remaining_s'] == 60
         assert editor.post('/api/scene/accept', json={'order_id': order['order_id']}).status_code == 409
         assert editor.get('/api/log.csv').text == before
+
+
+def test_android_scene_explains_missing_server_key_offline_and_rejected_personal_key(tmp_path, monkeypatch):
+    monkeypatch.delenv('GIGACHAT_AUTH_KEY', raising=False)
+    device = DeviceReplay(tmp_path)
+    question = json.dumps({'text': 'Почему небо голубое?'})
+
+    async def rejected(*args, **kwargs):
+        request = httpx.Request('POST', 'https://api.giga.chat/v1/chat/completions')
+        response = httpx.Response(403, request=request)
+        response.raise_for_status()
+
+    monkeypatch.setattr(ai, '_chat', rejected)
+    device.relay = AssistantRelay(httpx.AsyncClient(
+        base_url='https://demo.test', transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json={'configured': False})),
+    ))
+    try:
+        assert 'на сервере пока не настроен' in json.loads(device.scene('command', question, True))['text']
+        monkeypatch.setenv('GIGACHAT_AUTH_KEY', 'test-only')
+        assert 'нужен интернет' in json.loads(device.scene('command', question, False))['text']
+        assert 'отклонил ключ' in json.loads(device.scene('command', question, True))['text']
+        known = json.dumps({'text': 'Сравни заказы'})
+        assert 'доступных заказов нет' in json.loads(device.scene('command', known, False))['text']
+    finally:
+        device.gigachat.run(device.relay.client.aclose())
+        device.gigachat.close()
+
+
+def test_android_uses_relay_from_both_chats_and_rejects_writes(tmp_path, monkeypatch):
+    monkeypatch.delenv('GIGACHAT_AUTH_KEY', raising=False)
+    device = DeviceReplay(tmp_path)
+    calls = []
+
+    def relay(request):
+        calls.append(request)
+        if request.url.path.endswith('/session'):
+            return httpx.Response(200, headers={'Set-Cookie': 'drive_access=ticket; Path=/; Secure'},
+                                  json={'configured': True})
+        assert 'drive_access=ticket' in request.headers['cookie']
+        payload = json.loads(request.content)
+        assert set(payload) == {'text', 'dialogue'}
+        if payload['text'] == 'Сделай что-нибудь':
+            return httpx.Response(200, json={'action': 'accept', 'answer': None})
+        return httpx.Response(200, json={'action': None, 'answer': 'Небо рассеивает синий свет.'})
+
+    client = httpx.AsyncClient(base_url='https://demo.test', transport=httpx.MockTransport(relay))
+    device.relay = AssistantRelay(client)
+    question = 'Почему небо голубое?'
+    try:
+        assert 'рассеивает синий свет' in json.loads(device.command(question, None, None))['text']
+        assert 'рассеивает синий свет' in json.loads(device.scene('command', json.dumps({'text': question}), True))['text']
+        assert 'Переформулируйте' in json.loads(device.scene('command', '{"text":"Сделай что-нибудь"}', True))['text']
+        assert len(calls) == 4  # One session and three model requests.
+    finally:
+        device.gigachat.run(client.aclose())
+        device.gigachat.close()

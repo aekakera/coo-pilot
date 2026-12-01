@@ -76,6 +76,11 @@ class Command(BaseModel):
     real_ts: str | None = Field(default=None, max_length=50)
 
 
+class AssistantQuestion(BaseModel, extra="forbid"):
+    text: str = Field(min_length=1, max_length=240)
+    dialogue: list[tuple[str, str]] = Field(default_factory=list, max_length=3)
+
+
 class Expenses(Selection):
     day: date
     fuel: int | None = Field(default=None, ge=0, le=100000)
@@ -176,6 +181,28 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
     @app.get("/api/model")
     async def model_connection():
         return await ai.model_connection()
+
+    @app.get("/api/assistant/session")
+    def assistant_session():
+        if not demo_only:
+            raise HTTPException(404)
+        return {"configured": ai.general_questions_available()}
+
+    @app.post("/api/assistant/question")
+    async def assistant_question(question: AssistantQuestion):
+        if not demo_only:
+            raise HTTPException(404)
+        if not ai.general_questions_available():
+            raise HTTPException(503, "GigaChat на сервере пока не настроен.")
+        text = " ".join(question.text.split())
+        if not text or any(len(prompt) > 240 or len(reply) > 180 for prompt, reply in question.dialogue):
+            raise HTTPException(422, "Проверьте длину вопроса и сообщений.")
+        try:
+            intent, answer = await ai.assistant_message(text, read_shift=True, dialogue=tuple(question.dialogue),
+                                                        report_errors=True)
+        except ai.AssistantConnectionError as error:
+            raise HTTPException(error.status, error.server_message) from None
+        return {"action": intent["action"] if intent else None, "answer": answer}
 
     @app.get("/api/map/tiles/{zoom}/{x}/{y}.png", include_in_schema=False)
     def map_tile(zoom: int, x: int, y: int, hd: bool = False):

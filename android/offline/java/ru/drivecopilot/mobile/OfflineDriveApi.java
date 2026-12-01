@@ -159,12 +159,8 @@ final class OfflineDriveApi extends DriveApi {
     @Override JSONObject shift(String dataset, String shiftId) throws IOException { return object("shift", dataset, shiftId); }
 
     @Override JSONObject model() throws IOException {
-        if (hasAssistantKey()) return object("assistant_status");
-        JSONObject status = new JSONObject();
-        try {
-            status.put("status", "ready").put("model", "Команды на устройстве · Vosk и Supertonic 3");
-        } catch (JSONException impossible) { throw new AssertionError(impossible); }
-        return status;
+        if (!online()) return fields("status", "offline", "error", "Для ответа GigaChat нужен интернет.");
+        return object("assistant_status");
     }
 
     @Override byte[] exportLog() throws IOException { return invoke("log").toString().getBytes(StandardCharsets.UTF_8); }

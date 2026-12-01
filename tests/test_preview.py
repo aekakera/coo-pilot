@@ -5,6 +5,29 @@ from backend.drive_copilot.main import create_app
 from backend.drive_copilot.preview import DemoAccess
 
 
+def test_mobile_assistant_uses_isolated_session_and_caps_usage(tmp_path, monkeypatch):
+    calls = []
+
+    async def ask(text, *, read_shift, dialogue, report_errors):
+        calls.append((text, dialogue))
+        assert read_shift and report_errors
+        return {"action": "compare_orders"}, None
+
+    monkeypatch.setenv("GIGACHAT_AUTH_KEY", "test-only")
+    monkeypatch.setattr(ai, "assistant_message", ask)
+    app = create_app(tmp_path / "relay.sqlite", demo_only=True)
+    with TestClient(DemoAccess(app, code=None), base_url="https://demo.test") as client:
+        path = "/api/assistant/question"
+        question = {"text": "Какая   поездка выгоднее?", "dialogue": [["Привет", "Здравствуйте"]]}
+        assert client.post(path, json=question).status_code == 401
+        assert client.get("/api/assistant/session").json() == {"configured": True}
+        assert client.post(path, json=question | {"orders": []}).status_code == 422
+        for _ in range(23):
+            assert client.post(path, json=question).json() == {"action": "compare_orders", "answer": None}
+        assert calls == [("Какая поездка выгоднее?", (("Привет", "Здравствуйте"),))] * 23
+        assert client.post(path, json=question).status_code == 429
+
+
 def test_public_preview_starts_independent_anonymous_sessions(tmp_path):
     address = "https://demo.test"
     preview = DemoAccess(create_app(tmp_path / "test.sqlite", demo_only=True), code=None)
