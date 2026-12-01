@@ -1,20 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
-import type { Order, State } from './api'
+import type { Order, SceneState, State } from './api'
 import { Icon } from './Icon'
 import type { IconName } from './Icon'
 import { duration, Empty, History, km, money, number, time, zoneName } from './Panels'
 import { DriverMap } from './DriverMap'
 import { InstallOptions } from './Appearance'
 import { AnalyticsPanel, ChatThread, OrderEconomics, ShiftBrief, ZoneCue } from './Cockpit'
+import { DemoChat, DemoOfferList, DemoRide, demoTime } from './DemoScene'
 import './driver.css'
 
-type Screen = 'live' | 'my-orders' | 'profile' | 'orders' | 'assistant' | 'history' | 'settings' | 'records' | 'offer' | 'bid' | 'notifications' | 'map' | 'filters' | 'voice' | 'simulation'
+type Screen = 'live' | 'my-orders' | 'profile' | 'orders' | 'assistant' | 'history' | 'settings' | 'records' | 'offer' | 'bid' | 'notifications' | 'map' | 'filters' | 'voice' | 'simulation' | 'demo' | 'ride'
 const titles: Record<Screen, string> = {
   live: 'Эфир', 'my-orders': 'Ваши заказы', profile: 'Профиль водителя',
   orders: 'Заказы рядом', assistant: 'Drivee AI', history: 'Аналитика', settings: 'Настройки', records: 'История и журнал',
   offer: 'Детали заказа', bid: 'Ставка', notifications: 'Смарт-уведомления', map: 'Карта спроса',
-  filters: 'Параметры заказов', voice: 'Настройки помощника', simulation: 'Симулятор',
+  filters: 'Параметры заказов', voice: 'Настройки помощника', simulation: 'Архивная смена', demo: 'Симуляция', ride: 'Поездка',
 }
 const tabs = [
   ['live', 'Эфир', 'car'], ['my-orders', 'Заказы', 'history'], ['profile', 'Профиль', 'user'],
@@ -103,12 +104,15 @@ function BidEditor({ order, busy, send }: { order: Order; busy: boolean; send: (
 interface Props {
   state: State; busy: boolean; sound: boolean; toggleSound: () => void; togglePlayback: () => void;
   command: (text: string, id?: string) => void; mic: boolean; toggleMic: () => void; voiceLabel: string;
+  stopMic: () => void; micLabel: string; canInterrupt: boolean;
   reply: string; feedback: ReactNode; filters: ReactNode; voice: ReactNode; simulation: ReactNode;
   appearance: ReactNode; showDashboard: boolean; captions: ReactNode;
+  scene: SceneState | null; sceneAction: (action: 'start' | 'accept' | 'voice', body?: object) => Promise<void>;
+  setSceneScope: (active: boolean) => void; editorAvailable: boolean;
 }
 
 export function DriverApp(p: Props) {
-  const { state } = p
+  const { state, scene, setSceneScope } = p
   const entry = () => {
     const saved = window.history.state?.driver
     if (saved && Object.prototype.hasOwnProperty.call(titles, saved.screen)) {
@@ -128,8 +132,31 @@ export function DriverApp(p: Props) {
     const driver = { screen: next, id: orderId }
     window.history.pushState({driver}, '')
     setEntry(driver)
+    setSceneScope(next === 'ride' || next === 'demo' || next === 'assistant' && orderId === 'scene')
     window.scrollTo(0, 0)
   }
+  const demoChat = screen === 'assistant' && id === 'scene'
+  const sceneScope = demoChat || screen === 'ride' || screen === 'demo'
+  useEffect(() => { setSceneScope(sceneScope) }, [sceneScope, setSceneScope])
+  const lastOpenedTrip = useRef<string | null>(null)
+  const tripId = scene?.trip?.order.order_id
+  useEffect(() => {
+    if (!tripId || lastOpenedTrip.current === tripId) return
+    if (screen === 'demo' || demoChat) {
+      lastOpenedTrip.current = tripId
+      go('ride')
+    } else if (screen === 'ride') lastOpenedTrip.current = tripId
+  }, [screen, demoChat, tripId])
+  const openScene = () => {
+    go(scene?.trip ? 'ride' : 'demo')
+    if (!scene?.running && !scene?.trip) void p.sceneAction('start')
+  }
+  const sceneAssistant = (voice = false) => {
+    go('assistant', 'scene')
+    if (voice && !p.mic) p.toggleMic()
+  }
+  const sceneLanding = screen === 'live' && state.shift.demo && !state.playing
+  const editorLink = p.editorAvailable && window.top === window.self && <a className="demo-action-link" href="/app?editor=1" target="_blank" rel="noopener">Редактор сцены <Icon name="forward" size={14}/></a>
   const openOrder = (order: Order, target: 'offer' | 'bid') => go(target, order.order_id)
   const current = [...state.orders, ...state.notifications].find(o => o.order_id === id)
   const best = state.recommendation
@@ -143,25 +170,42 @@ export function DriverApp(p: Props) {
   const recorded = state.orders.filter(order => order.decision === 'bid')
   const conversationEnd = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (screen === 'assistant' && hasConversation) conversationEnd.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
-  }, [screen, hasConversation, state.history.length, p.reply])
+    if (screen === 'assistant' && (demoChat ? scene?.chat.length : hasConversation))
+      conversationEnd.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+  }, [screen, demoChat, hasConversation, state.history.length, p.reply, scene?.chat.length])
   const showTickets = (orders: Order[]) => orders.length ? orders.map(o => <OrderTicket key={o.order_id} order={o} busy={p.busy} recommended={o.order_id === best?.order_id} onOpen={() => openOrder(o,'offer')} onAccept={() => p.command('Бери',o.order_id)}/>) : <Empty icon="list" title="Заказов пока нет"/>
   useEffect(() => {
     if (!p.mic) return
-    const exit = () => { if (document.hidden) p.toggleMic() }
+    const exit = () => { if (document.hidden) p.stopMic() }
     document.addEventListener('visibilitychange', exit)
     return () => document.removeEventListener('visibilitychange', exit)
-  }, [p.mic, p.toggleMic])
-  return <div className={'driver-app view-' + screen}>
-    {screen !== 'live' && <header className="driver-header">{!homeTab && <button aria-label="Назад" onClick={back}><Icon name="back"/></button>}<h1>{titles[screen]}</h1>
+  }, [p.mic, p.stopMic])
+  const assistantButton = <button className="copilot-voice" aria-label="Открыть помощника" onClick={() => {
+    if (sceneLanding && (scene?.running || scene?.trip)) sceneAssistant()
+    else go('assistant')
+  }}><Icon name="wave" size={23}/>{sceneLanding && <span>Помощник</span>}</button>
+  const navigation = <nav className="driver-tabbar" aria-label="Основная навигация" style={tabStyle}>
+    <span className="driver-tab-indicator" aria-hidden="true"/>
+    {tabs.map(([key,label,icon], index) => <button key={key} aria-current={activeTab === index ? 'page' : undefined}
+      onClick={() => go(key)}><span><Icon name={icon} size={22}/></span>{label}</button>)}
+  </nav>
+  return <div className={'driver-app view-' + screen + (sceneLanding ? ' view-live-demo' : '')} data-demo-chat={demoChat}>
+    {screen !== 'live' && <header className="driver-header">{!homeTab && <button aria-label="Назад" onClick={screen === 'ride' ? () => go('demo') : screen === 'demo' ? () => go('live') : back}><Icon name="back"/></button>}<h1>{demoChat ? 'Копилот' : titles[screen]}</h1>
+      {(screen === 'demo' || screen === 'ride') && <span className="demo-tag">DEMO</span>}
       {screen === 'orders' && <><button className="driver-ai-shortcut" aria-label="Открыть помощника" onClick={() => go('assistant')}><Icon name="wave" size={17}/>Помощник</button><button aria-label="Смарт-уведомления" onClick={() => go('notifications')}><Icon name="bell"/>{state.notifications.length > 0 && <i/>}</button></>}
       {screen === 'assistant' && <button aria-label="Настройки помощника" onClick={() => go('voice')}><Icon name="settings"/></button>}</header>}
-    <main className="driver-body" key={screen}>{p.feedback}
+    <main className="driver-body" key={screen}>{!sceneLanding && p.feedback}
       {screen === 'live' && <>
-        <div className="copilot-map"><DriverMap state={state} order={best} overviewOnly/></div>
-        <div className="copilot-top"><h1 aria-label="Эфир Drive Copilot">coo-pilot</h1><span><Icon name="pin" size={17}/>Якутск</span></div>
+        <div className="copilot-controls">
+        <div className="copilot-top"><h1 aria-label="Эфир Drive Copilot">{sceneLanding ? 'Эфир' : 'coo-pilot'}</h1>{sceneLanding ? <span className="demo-tag">DEMO</span> : <span><Icon name="pin" size={17}/>Якутск</span>}</div>
         <section className="copilot-shift" aria-labelledby="copilot-shift-title">
           <div className="copilot-handle" aria-hidden="true"/>
+          {sceneLanding ? <>
+            {p.feedback}
+            <h2 id="copilot-shift-title">Демосмена</h2><p>{scene?.trip ? 'Поездка продолжается. Помощник доступен в пути.' : scene?.running ? 'Откройте ленту, чтобы выбрать заказ.' : 'Примите заказ и совершите пробную поездку по Якутску.'}</p>
+            <button className="driver-cta" disabled={p.busy || !scene} onClick={openScene}>{scene?.trip ? 'Вернуться к поездке' : scene?.running ? 'Открыть симуляцию' : 'Начать симуляцию'}</button>
+            <div className="demo-actions">{editorLink}<button type="button" className="demo-action-link" onClick={() => go('orders')}>Архивные заказы<Icon name="forward" size={14}/></button></div>
+          </> : <>
           <h2 id="copilot-shift-title">{state.playing ? 'Вы на линии' : hasEnded ? 'Смена завершена' : 'Начать смену'}</h2>
           <p>{state.playing ? 'Подбираем заказы по выгоде.' : hasEnded ? 'Посмотрите итоги или повторите смену.' : 'Выйдите на линию, когда будете готовы.'}</p>
           <button className={state.playing ? 'copilot-stop' : 'driver-cta'} disabled={p.busy} onClick={p.togglePlayback}>
@@ -172,8 +216,19 @@ export function DriverApp(p: Props) {
             <button onClick={() => go('history')}><strong><Icon name="chart" size={17}/>Выплаты</strong><small>Итоги смены</small></button>
           </div>
           <small className="copilot-source">{state.shift.demo ? 'Демо · синтетические данные' : 'Симуляция · данные кейса Drivee'} · {time(state.now)}</small>
+          </>}
         </section>
+        {sceneLanding && <div className="copilot-panel-footer">{assistantButton}{navigation}</div>}
+        </div>
+        <div className="copilot-map"><DriverMap state={sceneLanding ? { ...state, orders: [], demand: [], cockpit: undefined } : state} order={sceneLanding ? null : best} overviewOnly promptLocation={!sceneLanding}/></div>
       </>}
+      {screen === 'demo' && (scene ? <>
+        {scene.trip && <SettingRow icon="car" label="Вернуться к поездке" value={demoTime(scene.trip.remaining_s)} onClick={() => go('ride')}/>}
+        <DemoOfferList scene={scene} accept={order_id => void p.sceneAction('accept', { order_id })} busy={p.busy}/>
+        <div className="demo-actions">{scene.running ? <button className="demo-action-link" onClick={() => sceneAssistant()}><Icon name="wave" size={18}/>Копилот</button>
+          : <button className="demo-action-link" disabled={p.busy} onClick={openScene}>Начать симуляцию</button>}{editorLink}</div>
+      </> : <p className="demo-muted" role="status">Открываем симуляцию…</p>)}
+      {screen === 'ride' && scene && <DemoRide state={state} scene={scene} voice={() => sceneAssistant(true)} chat={() => sceneAssistant()} returnToOrders={() => go('demo')}/>}
       {screen === 'my-orders' && <>
         <p className="copilot-orders-note">Здесь появятся принятые и завершённые поездки.</p>
         {recorded.length > 0 && <div className="driver-feed">{showTickets(recorded)}</div>}
@@ -196,9 +251,11 @@ export function DriverApp(p: Props) {
       {screen === 'notifications' && (state.notifications.length ? showTickets(state.notifications) : <Empty icon="bell" title="Уведомлений пока нет"/>)}
       {screen === 'map' && <DriverMap state={state}/>}
       {screen === 'assistant' && <div className="driver-assistant">
+        {demoChat ? <DemoChat scene={scene}/> : <>
         {!hasConversation && <div className="assistant-intro"><span className="assistant-symbol"><Icon name="wave" size={28}/></span><h2>Чем помочь?</h2></div>}
         <ChatThread history={state.history}/>
         {p.reply && !state.history.some(item => item.speaker === 'assistant' && item.text === p.reply) && <div className="driver-answer" role="status">{p.reply}</div>}
+        </>}
         <div ref={conversationEnd}/>
       </div>}
       {(screen === 'bid' || screen === 'offer') && (current ? screen === 'bid' ? <BidEditor key={current.order_id} order={current} busy={p.busy} send={v => p.command('Ставь ' + v,current.order_id)}/> : <><OrderTicket expanded order={current} recommended={best?.order_id === current.order_id} busy={p.busy} onOpen={() => {}} onAccept={() => {}}/><section className="bid-details"><h2>Заказ № {current.order_id}</h2><p>{current.reasons.join(' · ')}</p><DriverMap state={state} order={current} compact/></section><div className="offer-choice"><button className="driver-cta" disabled={p.busy || !!current.decision} onClick={() => p.command('Бери',current.order_id)}>Принять за {money(current.price)}</button><button disabled={p.busy || !!current.decision} onClick={() => openOrder(current,'bid')}>Своя ставка</button></div></> : <Empty icon="clock" title="Заказ уже покинул ленту"/>)}
@@ -213,19 +270,20 @@ export function DriverApp(p: Props) {
         <SettingRow icon="history" label="История и журнал" onClick={() => go('records')}/>
         <h2 className="driver-group">Приложение</h2><label className="driver-setting"><Icon name="phone" size={19}/><span>Оформление</span>{p.appearance}</label>
         {p.showDashboard && <a className="driver-setting" href="/?view=dashboard"><Icon name="activity" size={19}/><span>Пульт смены</span><Icon name="forward" size={16}/></a>}<InstallOptions/></>}
-      {screen === 'filters' && p.filters}{screen === 'voice' && p.voice}{screen === 'simulation' && p.simulation}
+      {screen === 'filters' && p.filters}{screen === 'voice' && <>{p.voice}<button type="button" className="driver-setting" role="switch" aria-checked={!!scene?.automatic_replies}
+        disabled={!scene || p.busy} onClick={() => void p.sceneAction('voice', { automatic_replies: !scene?.automatic_replies })}><Icon name="speaker" size={19}/><span>Автоматические реплики в демо</span><i className="driver-switch"/></button></>}{screen === 'simulation' && p.simulation}
       {p.reply && ['orders','bid','offer'].includes(screen) && <div className="driver-answer" role="status">{p.reply}</div>}
     </main>
     {screen === 'assistant' && <div className="assistant-dock">
       {p.captions}
       <form className="assistant-compose" onSubmit={e => { e.preventDefault(); if (text.trim() && !p.busy) { p.command(text); setText('') } }}>
-        <button type="button" className="assistant-mic" aria-label={p.mic ? 'Выключить микрофон' : 'Включить микрофон'} aria-pressed={p.mic} title={p.voiceLabel} onClick={p.toggleMic}><Icon name={p.mic ? 'wave' : 'mic'} size={22}/></button>
-        <input aria-label="Команда" placeholder={p.mic ? p.voiceLabel : 'Задайте вопрос'} value={text} maxLength={240} onChange={e => setText(e.target.value)} enterKeyHint="send"/>
+        <button type="button" className="assistant-mic" aria-label={p.micLabel} aria-pressed={p.mic} title={p.micLabel} onClick={p.toggleMic}><Icon name={p.canInterrupt ? 'pause' : p.mic ? 'wave' : 'mic'} size={22}/></button>
+        <input aria-label="Команда" placeholder={p.voiceLabel} value={text} maxLength={240} onChange={e => setText(e.target.value)} enterKeyHint="send"/>
         <button className="assistant-send" aria-label="Отправить команду" disabled={p.busy || !text.trim()}><Icon name="up" size={20}/></button>
       </form>
     </div>}
     {screen !== 'assistant' && p.captions}
-    {homeTab && <button className="copilot-voice" aria-label="Открыть помощника" onClick={() => go('assistant')}><Icon name="wave" size={23}/></button>}
-    <nav className="driver-tabbar" aria-label="Основная навигация" style={tabStyle}><span className="driver-tab-indicator" aria-hidden="true"/>{tabs.map(([key,label,icon], index) => <button key={key} aria-current={activeTab === index ? 'page' : undefined} onClick={() => go(key)}><span><Icon name={icon} size={22}/></span>{label}</button>)}</nav>
+    {homeTab && !sceneLanding && assistantButton}
+    {!sceneLanding && navigation}
   </div>
 }

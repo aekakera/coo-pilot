@@ -7,11 +7,13 @@ import io
 import json
 import statistics
 import time
+from collections import deque
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from . import analytics
 from .data import parse_time, stamp
+from .demo_scene import SceneRun
 from .rules import Profile
 
 LOG_FIELDS = ("ts", "speaker", "order_id", "action", "bid", "text", "real_ts")
@@ -41,6 +43,7 @@ class Replay:
         self.end = parse_time(shift["shift_end"])
         self.timeline = store.timeline(shift)
         self.evidence = store.bid_bands(shift["dataset"], self.start)
+        self.scene = SceneRun()
         self.restart()
 
     def load_profile(self):
@@ -64,6 +67,7 @@ class Replay:
 
     def restart(self):
         self.run_id = uuid4().hex
+        self.dialogue: deque[tuple[str, str]] = deque(maxlen=3)
         self.speed = 1.0
         self.now = self.start
         self.anchor_sim = self.start

@@ -29,30 +29,37 @@ function pin(layer: L.LayerGroup, location: Point, text: string, color: string) 
     .bindTooltip(label(text)).addTo(layer)
 }
 
-export function DriverMap({ state, order, compact = false, overviewOnly = false }: { state: State; order?: Order | null; compact?: boolean; overviewOnly?: boolean }) {
+export function DriverMap({ state, order, compact = false, overviewOnly = false, promptLocation = true, tripProgress, tripExpanded = false }: {
+  state: State; order?: Order | null; compact?: boolean; overviewOnly?: boolean; promptLocation?: boolean; tripProgress?: number; tripExpanded?: boolean;
+}) {
   const has2Gis = state.diagnostics.map_provider === '2gis'
-  return <MapPanel key={state.shift.dataset + ':' + state.shift.shift_id + ':' + has2Gis} demand={state.demand} order={order} compact={compact} has2Gis={has2Gis}
-    overviewOnly={overviewOnly} autoRoute={!!state.shift.demo} selectedZone={state.cockpit?.zone?.zone} orders={state.orders}/>
+  return <MapPanel key={state.shift.dataset + ':' + state.shift.shift_id + ':' + has2Gis} demand={tripProgress == null ? state.demand : []} order={order} compact={compact} has2Gis={has2Gis}
+    overviewOnly={overviewOnly} autoRoute={!!state.shift.demo || tripProgress != null} selectedZone={tripProgress == null ? state.cockpit?.zone?.zone : undefined}
+    orders={tripProgress == null ? state.orders : []} tripProgress={tripProgress} tripExpanded={tripExpanded} promptLocation={promptLocation}/>
 }
 
-function MapPanel({ demand, order, compact, autoRoute, selectedZone, orders, has2Gis, overviewOnly }: {
+function MapPanel({ demand, order, compact, autoRoute, selectedZone, orders, has2Gis, overviewOnly, tripProgress, tripExpanded, promptLocation }: {
   demand: State['demand']; order?: Order | null; compact: boolean; autoRoute: boolean; selectedZone?: string; orders: Order[]; has2Gis: boolean; overviewOnly: boolean;
+  tripProgress?: number; tripExpanded: boolean; promptLocation: boolean;
 }) {
+  const isTrip = tripProgress != null
   const container = useRef<HTMLDivElement>(null)
   const locationPrompt = useRef<HTMLDialogElement>(null)
   const map = useRef<L.Map | null>(null)
   const request = useRef<AbortController | null>(null)
+  const tripMarker = useRef<L.Marker | null>(null)
   const gpsWatch = useRef<number | null>(null)
   const centerGps = useRef(false)
   const [expanded, setExpanded] = useState(!compact && !overviewOnly)
   const [manual, setManual] = useState<{ start: Point | null; end: Point | null } | null>(null)
   const [gps, setGps] = useState<Point | null>(null)
   const [gpsPending, setGpsPending] = useState(false)
-  const [showDemand, setShowDemand] = useState(!compact)
+  const [showDemand, setShowDemand] = useState(!compact && !isTrip)
   const [road, setRoad] = useState<Road | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [tileError, setTileError] = useState(false)
+  const [tileProvider, setTileProvider] = useState(has2Gis ? '2gis' : 'osm')
   const start = manual ? manual.start : point(order?.pickup_lat, order?.pickup_lon)
   const end = manual ? manual.end : point(order?.destination_lat, order?.destination_lon)
   const startKey = start?.join(',') ?? ''
@@ -80,12 +87,22 @@ function MapPanel({ demand, order, compact, autoRoute, selectedZone, orders, has
     L.control.attribution({ prefix: false }).addTo(instance)
     if (overviewOnly) instance.attributionControl?.setPosition('bottomleft')
     L.control.zoom({position:'topright', zoomInTitle:'Приблизить', zoomOutTitle:'Отдалить'}).addTo(instance)
-    const source = has2Gis ? '/api/map/tiles/{z}/{x}/{y}.png' : tileUrl
-    L.tileLayer(source, {
-      attribution: has2Gis ? '&copy; 2ГИС' : attribution, maxZoom: 19, minZoom: 2,
+    const makeTiles = (use2Gis: boolean) => L.tileLayer(use2Gis
+      ? '/api/map/tiles/{z}/{x}/{y}.png' + (window.devicePixelRatio >= 1.5 ? '?hd=1' : '') : tileUrl, {
+      attribution: use2Gis ? '&copy; 2ГИС' : attribution, maxZoom: 19, minZoom: 2,
       referrerPolicy: 'strict-origin-when-cross-origin',
-    })
-      .on('tileerror', () => setTileError(true)).on('tileload', () => setTileError(false)).addTo(instance)
+    }).on('tileload', () => setTileError(false))
+    let activeTiles = makeTiles(has2Gis)
+    let failures = 0
+    let fallback = false
+    activeTiles.on('tileerror', () => {
+      if (!has2Gis || fallback) { setTileError(true); return }
+      if (++failures < 3) return
+      fallback = true
+      activeTiles.remove()
+      setTileProvider('osm')
+      activeTiles = makeTiles(false).on('tileerror', () => setTileError(true)).addTo(instance)
+    }).addTo(instance)
     const observer = new ResizeObserver(() => {
       if (map.current === instance) instance.invalidateSize({ pan: false })
     })
@@ -93,6 +110,7 @@ function MapPanel({ demand, order, compact, autoRoute, selectedZone, orders, has
     instance.on('dragstart', () => setInitialView(false))
     return () => {
       observer.disconnect()
+      tripMarker.current = null
       map.current = null
       instance.stop().remove()
       request.current?.abort()
@@ -101,11 +119,16 @@ function MapPanel({ demand, order, compact, autoRoute, selectedZone, orders, has
   }, [has2Gis, overviewOnly])
 
   useEffect(() => {
+    if (tripExpanded) map.current?.scrollWheelZoom.enable()
+    else map.current?.scrollWheelZoom.disable()
+  }, [tripExpanded, has2Gis])
+
+  useEffect(() => {
     const dialog = locationPrompt.current
-    if (overviewOnly && dialog && !localStorage.getItem('copilot-location-explained') && !dialog.open) {
+    if (overviewOnly && promptLocation && dialog && !localStorage.getItem('copilot-location-explained') && !dialog.open) {
       dialog.showModal()
     }
-  }, [overviewOnly])
+  }, [overviewOnly, promptLocation])
 
   useEffect(() => {
     const instance = map.current
@@ -162,11 +185,39 @@ function MapPanel({ demand, order, compact, autoRoute, selectedZone, orders, has
 
   useEffect(() => {
     const instance = map.current
-    if (!instance || !road) return
-    const line = L.polyline(road.points, { className:'map-path', color:'#146414', weight:5, opacity:.9 }).addTo(instance)
-    instance.fitBounds(line.getBounds(), { padding: [22, 22], maxZoom: 16, animate: false })
-    return () => { line.remove() }
-  }, [road])
+    if (!instance) return
+    const points = road?.points ?? (isTrip && start && end ? [start, end] : null)
+    if (!points) return
+    const border = L.polyline(points, { className:'map-path-border', color:'#fff', weight:9, interactive:false, opacity:.95, dashArray: road ? undefined : '6 8' }).addTo(instance)
+    const line = L.polyline(points, { className:'map-path', color:'#146414', weight:5, opacity:1, dashArray: road ? undefined : '6 8', interactive:false }).addTo(instance)
+    instance.fitBounds(line.getBounds(), { padding: [35, 38], maxZoom: 16, animate: false })
+    return () => { line.remove(); border.remove() }
+  }, [road, isTrip, startKey, endKey])
+
+  useEffect(() => {
+    const instance = map.current
+    if (!instance || tripProgress == null || !start || !end) return
+    const points = road?.points ?? [start, end]
+    const position = Math.min(points.length - 1, Math.max(0, tripProgress * (points.length - 1)))
+    const index = Math.min(points.length - 2, Math.floor(position))
+    const first = points[index], last = points[index + 1]
+    const ratio = position - index
+    const location: Point = [first[0] + (last[0] - first[0]) * ratio, first[1] + (last[1] - first[1]) * ratio]
+    if (tripMarker.current) tripMarker.current.setLatLng(location)
+    else {
+      const arrow = document.createElement('span')
+      tripMarker.current = L.marker(location, { icon: L.divIcon({ className: 'ride-map-marker', html: arrow,
+        iconSize: [28, 28], iconAnchor: [14, 14] }), title: 'Демо-поездка', zIndexOffset: 500 }).addTo(instance)
+    }
+    const angle = Math.atan2(last[1] - first[1], last[0] - first[0]) * 180 / Math.PI
+    tripMarker.current.getElement()?.style.setProperty('--ride-bearing', angle + 'deg')
+  }, [tripProgress, road, startKey, endKey])
+
+  function showTripRoute() {
+    if (!start || !end || !map.current) return
+    map.current.fitBounds(road?.points ?? [start, end], { padding: [35, 38], maxZoom: 16,
+      animate: !window.matchMedia('(prefers-reduced-motion: reduce)').matches })
+  }
 
   function locate() {
     if (!navigator.geolocation || !window.isSecureContext) { setError('Для геолокации нужен HTTPS и доступ к местоположению.'); return }
@@ -244,10 +295,12 @@ function MapPanel({ demand, order, compact, autoRoute, selectedZone, orders, has
 
   return <section aria-label="Рабочая карта" className={'driver-map ' + (overviewOnly ? 'map-live' : expanded ? 'map-expanded' : 'map-compact')}>
     <div className="map-stage">
-      <div ref={container} className="map-canvas" aria-label={has2Gis ? 'Интерактивная карта 2ГИС' : 'Интерактивная карта OpenStreetMap'}/>
+      <div ref={container} className="map-canvas" aria-label={tileProvider === '2gis' ? 'Интерактивная карта 2ГИС' : 'Интерактивная карта OpenStreetMap'}/>
       {!expanded && initialView && <span className="map-overview">Якутск · обзор</span>}
-      {expanded && <span aria-hidden="true" className="map-crosshair"/>}
-      <button type="button" className="map-location" onClick={locate} aria-label="Моё местоположение" disabled={gpsPending}><Icon name="pin" size={20}/></button>
+      {expanded && !isTrip && <span aria-hidden="true" className="map-crosshair"/>}
+      {isTrip ? <><span className="map-overview">{road ? 'Демо-маршрут' : 'Демо · схема маршрута'}</span>
+        {start && end && <button className="map-trip-fit" onClick={showTripRoute} title="Показать весь маршрут" aria-label="Показать весь маршрут"><Icon name="pin" size={19}/></button>}</>
+        : <button type="button" className="map-location" onClick={locate} aria-label="Моё местоположение" disabled={gpsPending}><Icon name="pin" size={20}/></button>}
       {compact && <button type="button" className="map-expand" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Свернуть' : 'Карта'} <Icon name="chevron" size={14}/></button>}
     </div>
     {tileError && <p className="map-message" role="status">Подложка карты недоступна. Проверьте интернет.</p>}
@@ -261,7 +314,7 @@ function MapPanel({ demand, order, compact, autoRoute, selectedZone, orders, has
       <button className="driver-cta" onClick={() => { dismissLocation(); locate() }}>Разрешить геолокацию</button>
       <button className="map-location-later" onClick={dismissLocation}>Не сейчас</button>
     </dialog>}
-    {expanded && <div className="map-details">
+    {expanded && !isTrip && <div className="map-details">
       <div className="map-heading"><strong>{manual ? 'Свой маршрут' : start || end ? 'Маршрут заказа' : 'Свой маршрут'}</strong><span>{road ? 'OSRM' : initialView ? 'Обзор Якутска' : 'Автомобиль'}</span></div>
       {!(start && end) && <p>Совместите перекрестие с точкой на карте и выберите начало или конец.</p>}
       <div className="map-actions"><button onClick={() => pick('start')}>{start ? 'Сменить начало' : 'Начало здесь'}</button><button onClick={() => pick('end')}>{end ? 'Сменить конец' : 'Конец здесь'}</button>{manual && <button onClick={() => setManual(null)}>Сбросить</button>}</div>

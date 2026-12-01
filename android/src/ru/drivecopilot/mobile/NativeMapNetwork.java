@@ -50,7 +50,8 @@ final class NativeMapNetwork {
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(image, 0, image.length, options);
-        if (options.outWidth != 256 || options.outHeight != 256) throw new IOException("Unexpected tile dimensions");
+        if (options.outWidth != options.outHeight || (options.outWidth != 256 && (source == null || options.outWidth != 512)))
+            throw new IOException("Unexpected tile dimensions");
         options.inJustDecodeBounds = false;
         Bitmap bitmap = BitmapFactory.decodeByteArray(image, 0, image.length, options);
         if (bitmap == null) throw new IOException("Invalid tile");

@@ -481,7 +481,7 @@ export class VoiceOutput {
     try {
       const blob = await this.options.synthesize(text, signal)
       if (signal.aborted || !blob.size) return undefined
-      if (this.cache.size >= 48) this.cache.delete(this.cache.keys().next().value!)
+      if (this.cache.size >= 12) this.cache.delete(this.cache.keys().next().value!)
       this.cache.set(text, blob)
       return blob
     } catch {
@@ -542,7 +542,7 @@ export class VoiceOutput {
       }
       const voice = findVoice()
       if (!voice && synth.getVoices().length) {
-        reject(new Error('Установите русский голос в системе или настройте Piper.'))
+        reject(new Error('Озвучка недоступна. Проверьте русский голос в настройках устройства.'))
         return
       }
       const utterance = new SpeechSynthesisUtterance(text)

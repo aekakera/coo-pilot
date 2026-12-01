@@ -3,23 +3,23 @@ package ru.drivecopilot.mobile;
 import android.content.Context;
 import android.os.Process;
 
-import ai.onnxruntime.OnnxTensor;
-import ai.onnxruntime.OrtEnvironment;
-import ai.onnxruntime.OrtException;
-import ai.onnxruntime.OrtSession;
 import com.chaquo.python.Python;
+import com.k2fsa.sherpa.onnx.GeneratedAudio;
+import com.k2fsa.sherpa.onnx.GenerationConfig;
+import com.k2fsa.sherpa.onnx.OfflineTts;
+import com.k2fsa.sherpa.onnx.OfflineTtsConfig;
+import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig;
+import com.k2fsa.sherpa.onnx.OfflineTtsSupertonicModelConfig;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
-import java.util.HashMap;
-import java.util.Map;
+import java.util.Collections;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONArray;
 import java.util.zip.ZipEntry;
@@ -40,8 +40,7 @@ final class OfflineSpeech {
     private final Object recognitionLock = new Object(), speechLock = new Object();
     private final AtomicBoolean recognitionWarmup = new AtomicBoolean(), voiceWarmup = new AtomicBoolean();
     private Model model;
-    private OrtSession voice;
-    private JSONObject vocabulary;
+    private OfflineTts voice;
 
     OfflineSpeech(Context context) {
         this.context = context;
@@ -135,56 +134,46 @@ final class OfflineSpeech {
     }
 
     byte[] synthesize(String text, int speakerId) throws IOException {
+        String expanded = Python.getInstance().getModule("backend.drive_copilot.ai")
+                .callAttr("speech_text", text).toString();
+        if (expanded.isBlank()) throw new IOException("Для этой фразы нет озвучки.");
         synchronized (speechLock) {
             try {
-                OrtEnvironment runtime = OrtEnvironment.getEnvironment();
-                if (voice == null) {
-                    Path weights = copyAsset("voice.onnx");
-                    Path dictionary = copyAsset("vocab.json");
-                    vocabulary = new JSONObject(new String(Files.readAllBytes(dictionary), StandardCharsets.UTF_8));
-                    try (OrtSession.SessionOptions options = new OrtSession.SessionOptions()) {
-                        options.setIntraOpNumThreads(2);
-                        options.setInterOpNumThreads(1);
-                        voice = runtime.createSession(weights.toString(), options);
-                    }
-                }
-                long[] tokens = tokenize(text);
-                if (tokens.length < 3) throw new IOException("Для этой фразы нет озвучки.");
-                long[] mask = new long[tokens.length];
-                Arrays.fill(mask, 1);
-                try (OnnxTensor ids = OnnxTensor.createTensor(runtime, new long[][]{tokens});
-                     OnnxTensor weights = OnnxTensor.createTensor(runtime, new long[][]{mask});
-                     OnnxTensor speaker = OnnxTensor.createTensor(runtime, new long[]{speakerId == 1 ? 1 : 0})) {
-                    Map<String, OnnxTensor> inputs = new HashMap<>();
-                    inputs.put("input_ids", ids);
-                    inputs.put("attention_mask", weights);
-                    inputs.put("sid", speaker);
-                    try (OrtSession.Result result = voice.run(inputs)) {
-                        float[][] output = (float[][]) result.get(0).getValue();
-                        return wave(output[0]);
-                    }
-                }
-            } catch (OrtException | JSONException | RuntimeException | LinkageError error) {
+                GenerationConfig generation = new GenerationConfig();
+                generation.setSid(speakerId == 1 ? 0 : 5);
+                generation.setSpeed(1.05f);
+                generation.setNumSteps(6);
+                generation.setExtra(Collections.singletonMap("lang", "ru"));
+                GeneratedAudio audio = loadVoice().generateWithConfig(expanded, generation);
+                return wave(audio.getSamples(), audio.getSampleRate());
+            } catch (RuntimeException | LinkageError error) {
                 throw new IOException("Голос устройства недоступен.", error);
             }
         }
     }
 
-    private long[] tokenize(String original) throws JSONException {
-        String expanded = Python.getInstance().getModule("device_replay").callAttr("tts_words", original).toString();
-        StringBuilder familiar = new StringBuilder(expanded.length());
-        for (int i = 0; i < expanded.length(); i++) {
-            char c = expanded.charAt(i);
-            familiar.append(vocabulary.has(String.valueOf(c)) ? c : ' ');
+    private OfflineTts loadVoice() throws IOException {
+        if (voice == null) {
+            OfflineTtsSupertonicModelConfig paths = new OfflineTtsSupertonicModelConfig(
+                    copyAsset("supertonic/duration_predictor.int8.onnx").toString(),
+                    copyAsset("supertonic/text_encoder.int8.onnx").toString(),
+                    copyAsset("supertonic/vector_estimator.int8.onnx").toString(),
+                    copyAsset("supertonic/vocoder.int8.onnx").toString(),
+                    copyAsset("supertonic/tts.json").toString(),
+                    copyAsset("supertonic/unicode_indexer.bin").toString(),
+                    copyAsset("supertonic/voice.bin").toString());
+            OfflineTtsModelConfig modelConfig = new OfflineTtsModelConfig();
+            modelConfig.setSupertonic(paths);
+            modelConfig.setNumThreads(2);
+            OfflineTtsConfig config = new OfflineTtsConfig();
+            config.setModel(modelConfig);
+            voice = new OfflineTts(null, config);
         }
-        String clean = familiar.toString().trim().replaceAll(" +", " ");
-        long[] tokens = new long[2 * clean.length() + 1];
-        for (int i = 0; i < clean.length(); i++) tokens[2 * i + 1] = vocabulary.getInt(String.valueOf(clean.charAt(i)));
-        return tokens;
+        return voice;
     }
 
-    private static byte[] wave(float[] samples) throws IOException {
-        if (samples.length == 0 || samples.length > SAMPLE_RATE * 40) throw new IOException("Некорректная длина ответа.");
+    private static byte[] wave(float[] samples, int sampleRate) throws IOException {
+        if (sampleRate <= 0 || samples.length == 0 || samples.length > sampleRate * 40) throw new IOException("Некорректная длина ответа.");
         float peak = 0;
         for (float sample : samples) peak = Math.max(peak, Math.abs(sample));
         if (!Float.isFinite(peak) || peak == 0) throw new IOException("Не удалось озвучить ответ.");
@@ -192,7 +181,7 @@ final class OfflineSpeech {
         ByteBuffer wav = ByteBuffer.allocate(WAV_HEADER + length).order(ByteOrder.LITTLE_ENDIAN);
         wav.putInt(0x46464952).putInt(36 + length).putInt(0x45564157);
         wav.putInt(0x20746d66).putInt(16).putShort((short) 1).putShort((short) 1);
-        wav.putInt(SAMPLE_RATE).putInt(SAMPLE_RATE * 2).putShort((short) 2).putShort((short) 16);
+        wav.putInt(sampleRate).putInt(sampleRate * 2).putShort((short) 2).putShort((short) 16);
         wav.putInt(0x61746164).putInt(length);
         float gain = 28000 / peak;
         for (float sample : samples) wav.putShort((short) Math.round(sample * gain));
@@ -227,7 +216,7 @@ final class OfflineSpeech {
         Path target = directory.toPath().resolve(file);
         if (Files.isRegularFile(target)) return target;
         Files.createDirectories(target.getParent());
-        Path temp = target.resolveSibling(file + ".tmp");
+        Path temp = target.resolveSibling(target.getFileName() + ".tmp");
         try (InputStream input = context.getAssets().open("models/" + file)) {
             Files.copy(input, temp, StandardCopyOption.REPLACE_EXISTING);
         }
