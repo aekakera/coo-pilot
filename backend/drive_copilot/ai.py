@@ -125,19 +125,43 @@ def _gigachat_model() -> str:
     return os.getenv('GIGACHAT_MODEL') or 'GigaChat-2'
 
 
+def gigachat_problem(error: Exception) -> str:
+    if isinstance(error, httpx.HTTPStatusError):
+        code = error.response.status_code
+        if code in (401, 403):
+            return 'GigaChat отклонил ключ. Проверьте авторизацию в настройках.'
+        if code == 429:
+            return 'Лимит GigaChat исчерпан. Попробуйте позже.'
+    if isinstance(error, (httpx.TimeoutException, TimeoutError)):
+        return 'GigaChat не ответил вовремя. Повторите вопрос.'
+    if isinstance(error, httpx.ConnectError):
+        return 'Не удалось подключиться к GigaChat. Проверьте интернет.'
+    return 'GigaChat временно недоступен. Попробуйте ещё раз.'
+
+
+class AssistantConnectionError(Exception):
+    def __init__(self, error: Exception):
+        super().__init__(gigachat_problem(error))
+        code = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None
+        self.status = 429 if code == 429 else 504 if isinstance(error, (httpx.TimeoutException, TimeoutError)) else 502
+        self.server_message = str(self) if self.status in (429, 504) else 'GigaChat временно недоступен. Попробуйте позже.'
+
+
 async def model_connection() -> dict:
     key = os.getenv('GIGACHAT_AUTH_KEY', '').strip()
     if not key:
         return {'status': 'unconfigured', 'provider': None, 'model': None, 'local': False}
     model = _gigachat_model()
-    status = 'offline'
+    result = {'status': 'offline', 'provider': 'gigachat', 'model': model, 'local': False}
     try:
         data = await asyncio.wait_for(_gigachat().request('GET', '/models', key), 6)
         if any(row['id'] == model for row in data['data']):
-            status = 'ready'
-    except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError, OSError):
-        pass
-    return {'status': status, 'provider': 'gigachat', 'model': model, 'local': False}
+            result['status'] = 'ready'
+        else:
+            result['error'] = 'Модель GigaChat недоступна с этим ключом.'
+    except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError, OSError) as error:
+        result['error'] = gigachat_problem(error)
+    return result
 
 
 @lru_cache(maxsize=1)
@@ -145,7 +169,7 @@ def _question_prompt() -> str:
     return (PROMPTS_DIR / 'general_questions.md').read_text(encoding='utf-8')
 
 
-async def _chat(messages, *, read_shift=False) -> dict:
+async def _chat(messages, *, read_shift=False, timeout=6) -> dict:
     key = os.getenv('GIGACHAT_AUTH_KEY', '').strip()
     body = {
         'model': _gigachat_model(),
@@ -154,7 +178,7 @@ async def _chat(messages, *, read_shift=False) -> dict:
     }
     if read_shift:
         body['functions'] = [READ_SHIFT]
-    data = await asyncio.wait_for(_gigachat().request('POST', '/chat/completions', key, body), 6)
+    data = await asyncio.wait_for(_gigachat().request('POST', '/chat/completions', key, body), timeout)
     return data['choices'][0]['message']
 
 
@@ -176,7 +200,8 @@ def _spoken_answer(message: dict) -> str | None:
 
 
 async def assistant_message(text: str, *, read_shift: bool = False,
-                            dialogue: tuple[tuple[str, str], ...] = ()) -> tuple[dict | None, str | None]:
+                            dialogue: tuple[tuple[str, str], ...] = (),
+                            report_errors: bool = False) -> tuple[dict | None, str | None]:
     """Answer a question or request a safe read. No shift data is sent to the model."""
     if not general_questions_available():
         return None, None
@@ -185,7 +210,7 @@ async def assistant_message(text: str, *, read_shift: bool = False,
         for question, answer in dialogue[-3:]:
             messages.extend([{'role': 'user', 'content': question}, {'role': 'assistant', 'content': answer}])
         messages.append({'role': 'user', 'content': text})
-        message = await _chat(messages, read_shift=read_shift)
+        message = await _chat(messages, read_shift=read_shift, timeout=10 if report_errors else 6)
         if call := message.get('function_call'):
             if read_shift and call.get('name') == READ_SHIFT['name']:
                 arguments = call.get('arguments')
@@ -199,6 +224,8 @@ async def assistant_message(text: str, *, read_shift: bool = False,
         return None, _spoken_answer(message)
     except _CHAT_FAILURES as error:
         LOGGER.info('GigaChat question unavailable (%s)', type(error).__name__)
+        if report_errors:
+            raise AssistantConnectionError(error) from None
         return None, None
 
 
@@ -417,7 +444,7 @@ def _supertonic_wav(text: str, directory: str) -> bytes:
     import sherpa_onnx
 
     config = sherpa_onnx.GenerationConfig()
-    config.sid, config.num_steps, config.speed = 5, 6, 1.05
+    config.sid, config.num_steps, config.speed = 0, 6, 1.05  # F1 in the Supertonic 3 export
     config.extra = {'lang': 'ru'}
     with MODEL_LOCKS['supertonic']:
         audio = _supertonic_model(directory).generate(speech_text(text), config)

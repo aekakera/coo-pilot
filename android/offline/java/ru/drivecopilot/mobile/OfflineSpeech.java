@@ -33,6 +33,9 @@ final class OfflineSpeech {
     private static final String ASR = "vosk-model-small-ru-0.22";
     private static final int SAMPLE_RATE = 16000;
     private static final int WAV_HEADER = 44;
+    // The exported voice styles are sorted F1–F5, M1–M5.
+    private static final int FEMALE_VOICE = 0;
+    private static final int MALE_VOICE = 5;
     // The Russian vocabulary spells the activation word as two known words.
     private static final String WAKE_GRAMMAR = "[\"ко пилот\", \"пилот\", \"автопилот\", \"[unk]\"]";
     private final Context context;
@@ -140,7 +143,7 @@ final class OfflineSpeech {
         synchronized (speechLock) {
             try {
                 GenerationConfig generation = new GenerationConfig();
-                generation.setSid(speakerId == 1 ? 0 : 5);
+                generation.setSid(speakerId == 1 ? MALE_VOICE : FEMALE_VOICE);
                 generation.setSpeed(1.05f);
                 generation.setNumSteps(6);
                 generation.setExtra(Collections.singletonMap("lang", "ru"));

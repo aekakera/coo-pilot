@@ -335,7 +335,7 @@ class DriveApi {
         }
     }
 
-    private static JSONObject fields(Object... entries) throws IOException {
+    static JSONObject fields(Object... entries) throws IOException {
         JSONObject json = new JSONObject();
         try {
             for (int index = 0; index < entries.length; index += 2) {

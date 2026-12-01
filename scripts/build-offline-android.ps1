@@ -21,6 +21,7 @@ Copy-Item -LiteralPath "$repository/frontend/src/fonts/Onest.ttf" -Destination $
 Copy-Item -LiteralPath "$repository/frontend/src/fonts/OFL.txt" -Destination "$assets/Onest-OFL.txt"
 Copy-Item -LiteralPath "$repository/frontend/public/licenses/lucide.txt" -Destination "$assets/Lucide-LICENSE.txt"
 Copy-Item -LiteralPath "$repository/android/offline/python/device_replay.py" -Destination $python
+Copy-Item -LiteralPath "$repository/android/offline/python/assistant_relay.py" -Destination $python
 foreach ($module in '__init__.py','ai.py','analytics.py','commands.py','data.py','demo_scene.py','gigachat.py','rules.py','simulator.py') {
     Copy-Item -LiteralPath "$repository/backend/drive_copilot/$module" -Destination "$python/backend/drive_copilot"
 }
