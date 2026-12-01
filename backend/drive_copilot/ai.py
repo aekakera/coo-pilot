@@ -25,8 +25,13 @@ LOGGER = logging.getLogger(__name__)
 GROQ_URL = 'https://api.groq.com/openai/v1'
 PROMPTS_DIR = Path(__file__).resolve().parents[2] / 'prompts'
 WARM_PHRASES = ('Заказ пропущен.', 'Заказ уже недоступен.', 'Фильтры сброшены.', 'Уведомления поставлены на паузу.')
-MODEL_LOCKS = {provider: threading.Lock() for provider in ('zipformer', 'vosk', 'vits', 'piper')}
+MODEL_LOCKS = {provider: threading.Lock() for provider in ('zipformer', 'vosk', 'supertonic', 'vits', 'piper')}
 ZIPFORMER_FILES = ('encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt')
+SUPERTONIC_FILES = {
+    'duration_predictor': 'duration_predictor.int8.onnx', 'text_encoder': 'text_encoder.int8.onnx',
+    'vector_estimator': 'vector_estimator.int8.onnx', 'vocoder': 'vocoder.int8.onnx', 'tts_json': 'tts.json',
+    'unicode_indexer': 'unicode_indexer.bin', 'voice_style': 'voice.bin',
+}
 SPEECH_CLIENT: httpx.AsyncClient | None = None
 GIGA: GigaChat | None = None
 GIGACHAT_READ_ACTIONS = {'earnings', 'demand', 'repeat', 'explain', 'compare_orders', 'goal', 'strategy', 'shift_review', 'help'}
@@ -89,6 +94,11 @@ def provider_status() -> dict:
     if os.getenv('GROQ_API_KEY'):
         stt.append('groq')
     tts = []
+    supertonic = os.getenv('SUPERTONIC_MODEL_DIR')
+    if supertonic and _installed('sherpa_onnx') and _installed('numpy') and _installed('num2words') and all(
+        (Path(supertonic) / file).is_file() for file in SUPERTONIC_FILES.values()
+    ):
+        tts.append('supertonic')
     vits = os.getenv('VITS_MODEL_DIR')
     if vits and all(_installed(name) for name in ('onnxruntime', 'numpy', 'num2words')) and all(
         (Path(vits) / name).is_file() for name in ('model.onnx', 'vocab.json')
@@ -115,19 +125,43 @@ def _gigachat_model() -> str:
     return os.getenv('GIGACHAT_MODEL') or 'GigaChat-2'
 
 
+def gigachat_problem(error: Exception) -> str:
+    if isinstance(error, httpx.HTTPStatusError):
+        code = error.response.status_code
+        if code in (401, 403):
+            return 'GigaChat отклонил ключ. Проверьте авторизацию в настройках.'
+        if code == 429:
+            return 'Лимит GigaChat исчерпан. Попробуйте позже.'
+    if isinstance(error, (httpx.TimeoutException, TimeoutError)):
+        return 'GigaChat не ответил вовремя. Повторите вопрос.'
+    if isinstance(error, httpx.ConnectError):
+        return 'Не удалось подключиться к GigaChat. Проверьте интернет.'
+    return 'GigaChat временно недоступен. Попробуйте ещё раз.'
+
+
+class AssistantConnectionError(Exception):
+    def __init__(self, error: Exception):
+        super().__init__(gigachat_problem(error))
+        code = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None
+        self.status = 429 if code == 429 else 504 if isinstance(error, (httpx.TimeoutException, TimeoutError)) else 502
+        self.server_message = str(self) if self.status in (429, 504) else 'GigaChat временно недоступен. Попробуйте позже.'
+
+
 async def model_connection() -> dict:
     key = os.getenv('GIGACHAT_AUTH_KEY', '').strip()
     if not key:
         return {'status': 'unconfigured', 'provider': None, 'model': None, 'local': False}
     model = _gigachat_model()
-    status = 'offline'
+    result = {'status': 'offline', 'provider': 'gigachat', 'model': model, 'local': False}
     try:
         data = await asyncio.wait_for(_gigachat().request('GET', '/models', key), 6)
         if any(row['id'] == model for row in data['data']):
-            status = 'ready'
-    except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError, OSError):
-        pass
-    return {'status': status, 'provider': 'gigachat', 'model': model, 'local': False}
+            result['status'] = 'ready'
+        else:
+            result['error'] = 'Модель GigaChat недоступна с этим ключом.'
+    except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError, OSError) as error:
+        result['error'] = gigachat_problem(error)
+    return result
 
 
 @lru_cache(maxsize=1)
@@ -135,7 +169,7 @@ def _question_prompt() -> str:
     return (PROMPTS_DIR / 'general_questions.md').read_text(encoding='utf-8')
 
 
-async def _chat(messages, *, read_shift=False) -> dict:
+async def _chat(messages, *, read_shift=False, timeout=6) -> dict:
     key = os.getenv('GIGACHAT_AUTH_KEY', '').strip()
     body = {
         'model': _gigachat_model(),
@@ -144,7 +178,7 @@ async def _chat(messages, *, read_shift=False) -> dict:
     }
     if read_shift:
         body['functions'] = [READ_SHIFT]
-    data = await asyncio.wait_for(_gigachat().request('POST', '/chat/completions', key, body), 6)
+    data = await asyncio.wait_for(_gigachat().request('POST', '/chat/completions', key, body), timeout)
     return data['choices'][0]['message']
 
 
@@ -165,15 +199,18 @@ def _spoken_answer(message: dict) -> str | None:
     return answer if len(answer) <= 180 else answer[:178].rsplit(' ', 1)[0] + '…'
 
 
-async def assistant_message(text: str, *, read_shift: bool = False) -> tuple[dict | None, str | None]:
+async def assistant_message(text: str, *, read_shift: bool = False,
+                            dialogue: tuple[tuple[str, str], ...] = (),
+                            report_errors: bool = False) -> tuple[dict | None, str | None]:
     """Answer a question or request a safe read. No shift data is sent to the model."""
     if not general_questions_available():
         return None, None
     try:
-        message = await _chat([
-            {'role': 'system', 'content': _question_prompt()},
-            {'role': 'user', 'content': text},
-        ], read_shift=read_shift)
+        messages = [{'role': 'system', 'content': _question_prompt()}]
+        for question, answer in dialogue[-3:]:
+            messages.extend([{'role': 'user', 'content': question}, {'role': 'assistant', 'content': answer}])
+        messages.append({'role': 'user', 'content': text})
+        message = await _chat(messages, read_shift=read_shift, timeout=10 if report_errors else 6)
         if call := message.get('function_call'):
             if read_shift and call.get('name') == READ_SHIFT['name']:
                 arguments = call.get('arguments')
@@ -187,6 +224,8 @@ async def assistant_message(text: str, *, read_shift: bool = False) -> tuple[dic
         return None, _spoken_answer(message)
     except _CHAT_FAILURES as error:
         LOGGER.info('GigaChat question unavailable (%s)', type(error).__name__)
+        if report_errors:
+            raise AssistantConnectionError(error) from None
         return None, None
 
 
@@ -341,10 +380,7 @@ def _speech_session(path: str | Path):
 @lru_cache(maxsize=128)
 def _vits_wav(text: str, directory: str) -> bytes:
     import numpy as np
-    from num2words import num2words
-
-    words = text.casefold().replace('₽', ' рублей').replace('%', ' процентов').replace(' км', ' километров')
-    words = re.sub(r'[0-9]+(?:[.,][0-9]+)?', lambda m: num2words(Decimal(m[0].replace(',', '.')), lang='ru'), words)
+    words = speech_text(text).casefold()
     with MODEL_LOCKS['vits'], io.BytesIO() as output:
         session, vocabulary = _vits_model(directory)
         spoken = ' '.join(''.join(char if char in vocabulary else ' ' for char in words).split())
@@ -364,6 +400,61 @@ def _vits_wav(text: str, directory: str) -> bytes:
         with wave.open(output, 'wb') as target:
             target.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
             target.writeframes(np.round(samples * (28000 / peak)).astype('<i2').tobytes())
+        return output.getvalue()
+
+
+def speech_text(text: str) -> str:
+    from num2words import num2words
+
+    units = {'₽': ('рубль', 'рубля', 'рублей'), '%': ('процент', 'процента', 'процентов'),
+             'км': ('километр', 'километра', 'километров')}
+
+    def say_number(match: re.Match[str]) -> str:
+        value = Decimal(''.join(match[1].split()).replace(',', '.'))
+        words = num2words(value, lang='ru')
+        if match[2]:
+            ending = int(value) % 10
+            if value != int(value):
+                form = 1
+            elif 11 <= int(value) % 100 <= 14:
+                form = 2
+            else:
+                form = 0 if ending == 1 else 1 if 2 <= ending <= 4 else 2
+            words += ' ' + units[match[2]][form]
+        return words
+
+    text = re.sub(r'\bdrivee\b', 'Драйви', text, flags=re.I)
+    return re.sub(r'([0-9]+(?:[ \u00a0\u202f][0-9]{3})*(?:[.,][0-9]+)?)(?:\s*(₽|%|км\b))?', say_number, text)
+
+
+@lru_cache(maxsize=1)
+def _supertonic_model(directory: str):
+    import sherpa_onnx
+
+    files = {key: str(Path(directory) / file) for key, file in SUPERTONIC_FILES.items()}
+    return sherpa_onnx.OfflineTts(sherpa_onnx.OfflineTtsConfig(
+        model=sherpa_onnx.OfflineTtsModelConfig(
+            supertonic=sherpa_onnx.OfflineTtsSupertonicModelConfig(**files), num_threads=2),
+    ))
+
+
+@lru_cache(maxsize=16)
+def _supertonic_wav(text: str, directory: str) -> bytes:
+    import numpy as np
+    import sherpa_onnx
+
+    config = sherpa_onnx.GenerationConfig()
+    config.sid, config.num_steps, config.speed = 0, 6, 1.05  # F1 in the Supertonic 3 export
+    config.extra = {'lang': 'ru'}
+    with MODEL_LOCKS['supertonic']:
+        audio = _supertonic_model(directory).generate(speech_text(text), config)
+    samples = np.asarray(audio.samples, dtype=np.float32)
+    if not samples.size or not np.isfinite(samples).all() or not np.any(samples):
+        raise ValueError('Supertonic returned invalid audio')
+    with io.BytesIO() as output:
+        with wave.open(output, 'wb') as target:
+            target.setparams((1, 2, audio.sample_rate, 0, 'NONE', 'not compressed'))
+            target.writeframes(np.round(np.clip(samples, -1, 1) * 32767).astype('<i2').tobytes())
         return output.getvalue()
 
 
@@ -408,6 +499,8 @@ async def synthesize(text: str, lang: str = 'ru') -> bytes:
         raise VoiceError('Серверное озвучивание для выбранного языка не настроено.', 503)
     for provider in providers:
         try:
+            if provider == 'supertonic':
+                return await asyncio.to_thread(_supertonic_wav, text, os.environ['SUPERTONIC_MODEL_DIR'])
             if provider == 'vits':
                 return await asyncio.to_thread(_vits_wav, text, os.environ['VITS_MODEL_DIR'])
             if provider == 'piper':
@@ -425,7 +518,7 @@ async def prewarm() -> None:
         jobs.append(asyncio.to_thread(_warm_model, 'zipformer', _zipformer_model, os.environ['ZIPFORMER_MODEL_PATH']))
     if 'vosk' in status['stt']:
         jobs.append(asyncio.to_thread(_warm_model, 'vosk', _vosk_model, os.environ['VOSK_MODEL_PATH']))
-    if 'vits' in status['tts'] or 'piper' in status['tts']:
+    if {'supertonic', 'vits', 'piper'}.intersection(status['tts']):
         jobs.extend(synthesize(phrase) for phrase in WARM_PHRASES)
     for result in await asyncio.gather(*jobs, return_exceptions=True):
         if isinstance(result, Exception):

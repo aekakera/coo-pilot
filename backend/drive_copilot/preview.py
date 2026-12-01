@@ -33,6 +33,7 @@ class DemoAccess:
         self.sessions = OrderedDict()
         self.attempts = deque()
         self.posts = deque()
+        self.assistant_posts = deque()
 
     @staticmethod
     def set_access_cookie(response, ticket):
@@ -59,7 +60,8 @@ class DemoAccess:
         ticket = conn.cookies.get("drive_access")
         session = self.sessions.get(ticket)
         public = self.code is None
-        new_session = public and not session and address == "/api/state" and method == "GET"
+        new_session = (public and not session and method == "GET"
+                       and address in {"/api/state", "/api/assistant/session"})
         if public and session:
             self.sessions.move_to_end(ticket)
         origin = conn.headers.get("origin")
@@ -73,7 +75,9 @@ class DemoAccess:
             if cross_site:
                 return await JSONResponse({"detail": "Недопустимый источник."}, 403)(scope, receive, send)
             length = conn.headers.get("content-length", "")
-            max_length = 600_000 if session and address == "/api/transcribe" else 4096
+            max_length = {
+                "/api/transcribe": 600_000, "/api/scene/editor": 16_384, "/api/assistant/question": 8192,
+            }.get(address, 4096) if session else 4096
             if not length.isdigit() or int(length) > max_length:
                 return await JSONResponse({"detail": "Слишком большой запрос."}, 413)(scope, receive, send)
             if address == "/access":
@@ -97,6 +101,8 @@ class DemoAccess:
                 return await response(scope, receive, send)
             if session and not self.allowed(self.posts, 180):
                 return await JSONResponse({"detail": "Повторите через минуту."}, 429)(scope, receive, send)
+            if session and address == "/api/assistant/question" and not self.allowed(self.assistant_posts, 24):
+                return await JSONResponse({"detail": "Слишком много вопросов. Повторите через минуту."}, 429)(scope, receive, send)
         if new_session:
             ticket, session = secrets.token_urlsafe(32), uuid4().hex
             self.sessions[ticket] = session

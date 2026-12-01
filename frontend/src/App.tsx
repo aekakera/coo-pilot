@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, FormEvent } from 'react'
 import { api, post } from './api'
-import type { ModelConnection, Profile, Shift, Speech, State } from './api'
+import type { ModelConnection, Profile, SceneState, Shift, Speech, State } from './api'
 import { DriverApp } from './DriverApp'
+import { appIsInstalled, DemoSceneEditor } from './DemoScene'
 import { InstallOptions, useAppearance } from './Appearance'
 import { AnalyticsPanel, ShiftBrief, ZoneCue } from './Cockpit'
 import { DriverMap } from './DriverMap'
@@ -130,6 +131,10 @@ function App() {
   const { state, setState, socket, error: sessionError, retry } = useSession()
   const isNarrow = useNarrowLayout()
   const mobileLayout = isNarrow || appPreview || !dashboardRequested
+  const toolsWindow = new URLSearchParams(location.search).get('editor') === '1' && !appIsInstalled()
+  const [scene, setScene] = useState<SceneState | null>(null)
+  const [sceneVoice, setSceneVoice] = useState(false)
+  const useSceneCommand = useRef(false)
   const [page, setPage] = useState<Page>('shift')
   const [shifts, setShifts] = useState<Shift[]>([])
   const [selectedId, setSelectedId] = useState<string>()
@@ -144,12 +149,15 @@ function App() {
   const [speechCaption, setSpeechCaption] = useState<SpeechCaption | null>(null)
   const [micActive, setMicActive] = useState(false)
   const [sound, setSound] = useState(() => localStorage.getItem('drivee-sound') !== 'off')
-  const [speaking, setSpeaking] = useState(false)
+  const [thinking, setThinking] = useState(false)
+  const [speechPhase, setSpeechPhase] = useState<'idle' | 'preparing' | 'speaking'>('idle')
   const voiceInput = useRef<VoiceInput | null>(null)
   const voiceOutput = useRef<VoiceOutput | null>(null)
   const speechIds = useRef(new Set<string>())
   const busyRef = useRef(false)
   const micRef = useRef(false)
+  const answeringRef = useRef(false)
+  const playbackId = useRef(0)
   const preferences = state?.profile
   const backendTts = !!state?.diagnostics.tts?.length
 
@@ -159,6 +167,28 @@ function App() {
   }, [])
   const sessionReady = !!state
   useEffect(() => { if (sessionReady) void loadShifts().catch(problem => setError(messageOf(problem))) }, [sessionReady, loadShifts])
+
+  const setSceneScope = useCallback((active: boolean) => {
+    useSceneCommand.current = active
+    setSceneVoice(active)
+  }, [])
+  const sceneRunning = !!(scene?.running || scene?.trip)
+  useEffect(() => {
+    if (!sessionReady || !mobileLayout || busy) return
+    const abort = new AbortController()
+    let timer = 0
+    const poll = async () => {
+      try {
+        if (!document.hidden) {
+          const current = await api<SceneState>('scene', { signal: abort.signal })
+          if (!abort.signal.aborted) setScene(current)
+        }
+      } catch { /* The next visible poll retries. */ }
+      if (!abort.signal.aborted) timer = window.setTimeout(poll, sceneRunning ? 850 : 1800)
+    }
+    void poll()
+    return () => { abort.abort(); window.clearTimeout(timer) }
+  }, [sessionReady, mobileLayout, busy, sceneRunning])
 
   const checkModel = useCallback(async (signal?: AbortSignal) => {
     setModel(null)
@@ -196,33 +226,46 @@ function App() {
   useEffect(() => () => { voiceInput.current?.stop() }, [])
   useEffect(() => { stopMic() }, [preferences?.stt_provider, stopMic])
 
+  const interruptReply = useCallback(() => {
+    playbackId.current++
+    voiceOutput.current?.stop()
+    setSpeechPhase('idle')
+  }, [])
+
   const outputSpeech = useCallback((speech: Speech) => {
     if (speechIds.current.has(speech.id)) return
     speechIds.current.add(speech.id)
     if (speechIds.current.size > 3000) speechIds.current.delete(speechIds.current.values().next().value!)
     if (!sound || !voiceOutput.current) return
+    const id = ++playbackId.current
+    setSpeechPhase('preparing')
     void voiceOutput.current.speak(speech.text, {
       beforeStart: async () => {
         try { return (await post<{ valid: boolean }>(`speech/${encodeURIComponent(speech.id)}/check`, {})).valid }
         catch { return false }
       },
       onStart: real_ts => {
-        setSpeaking(true)
+        if (playbackId.current === id) setSpeechPhase('speaking')
         void post(`speech/${encodeURIComponent(speech.id)}/start`, { real_ts }).catch(problem => setError(messageOf(problem)))
       },
-      onEnd: () => setSpeaking(false),
-      onError: message => { setSpeaking(false); setError(message) },
-    }).then(started => { if (!started) setSpeaking(false) }).catch(problem => { setSpeaking(false); setError(messageOf(problem)) })
+      onError: message => { if (playbackId.current === id) setError(message) },
+    }).finally(() => { if (playbackId.current === id) setSpeechPhase('idle') })
   }, [sound])
 
   useEffect(() => {
-    if (!state?.speech.length) return
+    if (!state?.speech.length || sceneVoice || toolsWindow) return
     const unplayed = state.speech.filter(speech => !speechIds.current.has(speech.id))
     // При ускоренном воспроизведении оставляем только последнюю актуальную реплику.
     for (const speech of unplayed.slice(0, -1)) speechIds.current.add(speech.id)
     const latest = unplayed.at(-1)
     if (latest) outputSpeech(latest)
-  }, [state?.speech, outputSpeech])
+  }, [state?.speech, outputSpeech, sceneVoice, toolsWindow])
+
+  useEffect(() => {
+    if (!sceneVoice || toolsWindow || thinking || speechPhase !== 'idle' || !scene?.speech.length) return
+    const latest = scene.speech.filter(speech => !speechIds.current.has(speech.id)).at(-1)
+    if (latest) outputSpeech(latest)
+  }, [sceneVoice, toolsWindow, thinking, speechPhase, scene?.speech, outputSpeech])
 
   const run = useCallback(async (operation: () => Promise<void>) => {
     if (busyRef.current) return
@@ -237,24 +280,36 @@ function App() {
 
   const sendCommand = useCallback((text: string, order_id?: string, real_ts?: string) => {
     const trimmed = text.trim().slice(0, 240)
-    if (!trimmed) return
-    const execute = async () => {
-      const result = await post<CommandResult>('command', { text: trimmed, order_id, real_ts })
-      setLastResponse(result.text)
-      if (result.speech) outputSpeech(result.speech)
-      if (socket !== 'live') setState(await api<State>('state'))
-    }
-    if (!real_ts) return run(execute)
-    setSpeechCaption({ kind: 'recognized', text: trimmed })
-    setLastResponse('')
-    setError('')
-    return execute().catch(problem => setError(messageOf(problem)))
-  }, [outputSpeech, run, setState, socket])
+    if (!trimmed || busyRef.current) return
+    if (real_ts) setSpeechCaption({ kind: 'recognized', text: trimmed })
+    interruptReply()
+    const demo = useSceneCommand.current
+    return run(async () => {
+      answeringRef.current = true
+      setThinking(true)
+      try {
+        const result = await post<CommandResult & { scene?: SceneState }>(demo ? 'scene/command' : 'command', { text: trimmed, order_id, real_ts })
+        if (result.scene) setScene(result.scene)
+        else setLastResponse(result.text)
+        if (result.speech) outputSpeech(result.speech)
+        if (socket !== 'live') setState(await api<State>('state'))
+      } finally {
+        answeringRef.current = false
+        setThinking(false)
+      }
+    })
+  }, [interruptReply, outputSpeech, run, setState, socket])
+
+  const sceneAction = (action: 'start' | 'accept' | 'voice', body: object = {}) => {
+    voiceOutput.current?.warm()
+    return run(async () => { setScene(await post<SceneState>('scene/' + action, body)) })
+  }
 
   const commandHandler = useRef(sendCommand)
   useEffect(() => { commandHandler.current = sendCommand }, [sendCommand])
 
   async function toggleMic() {
+    if (speechPhase !== 'idle') { interruptReply(); return }
     if (micRef.current) { stopMic(); return }
     if (!state || busy) return
     setError('')
@@ -286,8 +341,8 @@ function App() {
       },
       onError: microphoneError,
       onPhraseError: text => setSpeechCaption({ kind: 'failed', text }),
-      ignoreAudio: () => voiceOutput.current?.microphoneBlocked ?? false,
-      onSpeechStart: () => { setSpeechCaption(null); voiceOutput.current?.stop(); setSpeaking(false) },
+      ignoreAudio: () => answeringRef.current || (voiceOutput.current?.microphoneBlocked ?? false),
+      onSpeechStart: () => { setSpeechCaption(null); interruptReply() },
       transcribe: async (wav, signal) => {
         const form = new FormData()
         form.set('file', wav, 'voice.wav')
@@ -311,7 +366,7 @@ function App() {
   function changePlayback(action: PlaybackAction, speed?: number) {
     voiceOutput.current?.warm()
     void run(async () => {
-      if (action === 'restart' || action === 'pause') voiceOutput.current?.stop()
+      if (action === 'restart' || action === 'pause') interruptReply()
       if (action === 'restart') { setSelectedId(undefined); setSpeechCaption(null); setLastResponse('') }
       setState(await post<State>('playback', { action, speed }))
     })
@@ -320,7 +375,7 @@ function App() {
   function changeShift(event: ChangeEvent<HTMLSelectElement>) {
     const [dataset, shift_id] = JSON.parse(event.currentTarget.value) as [string, string]
     void run(async () => {
-      voiceOutput.current?.stop()
+      interruptReply()
       setState(await post<State>('shift', { dataset, shift_id }))
       setSelectedId(undefined)
       setSpeechCaption(null)
@@ -339,7 +394,7 @@ function App() {
       await loadShifts()
       const first = result.shifts[0]
       if (first) {
-        voiceOutput.current?.stop()
+        interruptReply()
         setState(await post<State>('shift', { shift_id: first.shift_id, dataset: first.dataset ?? result.dataset }))
         setSelectedId(undefined)
         setSpeechCaption(null)
@@ -367,7 +422,8 @@ function App() {
   function selectOrder(id: string) { setSelectedId(id); go('shift') }
 
   function toggleSound() {
-    if (sound) { voiceOutput.current?.stop(); setSpeaking(false) } else voiceOutput.current?.warm()
+    if (sound) interruptReply()
+    else voiceOutput.current?.warm()
     localStorage.setItem('drivee-sound', sound ? 'off' : 'on')
     setSound(!sound)
   }
@@ -377,7 +433,11 @@ function App() {
   const activeTitle = activeSection.label
   const order = state ? [...state.orders, ...state.notifications].find(item => item.order_id === selectedId) ?? state.recommendation : null
   const connectionText = socket === 'live' ? 'Связь активна' : state && !sessionError ? 'Связь по HTTP' : sessionError ? 'Сервер недоступен' : 'Подключение'
-  const voicePrompt = speaking ? 'Помощник отвечает' : voiceState === 'capturing' ? 'Слышу вас' : voiceState === 'transcribing' ? 'Распознаю команду…' : voiceState === 'listening' ? 'Микрофон включён' : micActive ? 'Подключаю микрофон…' : 'Голосовой помощник'
+  const canInterrupt = speechPhase !== 'idle'
+  const voicePrompt = speechPhase === 'speaking' ? 'Отвечаю…' : speechPhase === 'preparing' ? 'Готовлю озвучку…' :
+    thinking ? 'Думаю…' : voiceState === 'capturing' ? 'Слышу вас' : voiceState === 'transcribing' ? 'Распознаю речь…' :
+    voiceState === 'listening' ? 'Слушаю…' : micActive ? 'Подключаю микрофон…' : 'Задайте вопрос'
+  const micLabel = canInterrupt ? 'Прервать ответ' : micActive ? 'Выключить микрофон' : 'Включить микрофон'
   const captionLabel = speechCaption?.kind === 'recognized' ? 'Распознано' : speechCaption?.kind === 'failed'
     ? 'Речь не распознана' : speechCaption?.kind === 'unavailable' ? 'Микрофон недоступен' : 'Субтитры'
   const captionText = speechCaption?.text ?? (voiceState === 'capturing' ? 'Слышу вас…' : voiceState === 'transcribing'
@@ -389,10 +449,12 @@ function App() {
   const feedback = (error || sessionError || notice) && <div role={error || sessionError ? 'alert' : 'status'} className={`feedback ${error || sessionError ? 'error' : ''}`}><Icon name={error || sessionError ? 'alert' : 'check'} size={18}/><span>{error || sessionError || notice}</span>{sessionError && <button className="text-button" onClick={retry}>Переподключить</button>}{!sessionError && <button className="icon-button" aria-label="Закрыть сообщение" onClick={() => { setError(''); setNotice('') }}><Icon name="close" size={16}/></button>}</div>
   const profilePanel = state && <Preferences key={JSON.stringify(state.profile)} profile={state.profile} onSave={saveProfile} busy={busy}/>
   const voicePanel = state && <AISettings key={state.profile.stt_provider} state={state} onSave={saveProfile} busy={busy} connection={model} onCheck={() => void checkModel()}/>
+  if (state && toolsWindow) return <DemoSceneEditor scene={scene} updateScene={setScene}/>
   if (state && mobileLayout) {
     return <><DriverApp state={state} busy={busy} sound={sound} toggleSound={toggleSound}
       togglePlayback={() => changePlayback(state.playing ? 'pause' : state.progress >= 1 ? 'restart' : 'play')} command={sendCommand}
-      mic={micActive} toggleMic={() => void toggleMic()} voiceLabel={voicePrompt} reply={lastResponse}
+      mic={micActive} toggleMic={() => void toggleMic()} stopMic={stopMic} micLabel={micLabel} canInterrupt={canInterrupt}
+      voiceLabel={voicePrompt} reply={lastResponse} scene={scene} sceneAction={sceneAction} setSceneScope={setSceneScope} editorAvailable={!appIsInstalled()}
       feedback={feedback} filters={profilePanel} voice={voicePanel} appearance={appearance} showDashboard={!isNarrow} captions={captions}
       simulation={<div className="mobile-sim"><p>{state.shift.dataset_name} · {time(state.now)}</p><label>Смена<select value={shiftKey(state.shift)} onChange={changeShift} disabled={busy}>{shifts.map(s => <option key={shiftKey(s)} value={shiftKey(s)}>{s.dataset_name || s.dataset} · {s.shift_id}</option>)}</select></label><Playback state={state} busy={busy} onChange={changePlayback}/><ShiftProgress state={state}/></div>}/></>
   }
@@ -455,7 +517,7 @@ function App() {
         </>}
       </main>
 
-      <footer className="command-dock"><div className="command-dock-inner"><button className={`mic-button ${micActive ? 'active' : ''}`} disabled={!state} onClick={() => void toggleMic()} aria-label={micActive ? 'Выключить микрофон' : 'Включить микрофон'} title={micActive ? 'Выключить микрофон' : 'Включить микрофон'} aria-pressed={micActive}><Icon name="mic" size={23}/></button>
+      <footer className="command-dock"><div className="command-dock-inner"><button className={`mic-button ${micActive ? 'active' : ''}`} disabled={!state} onClick={() => void toggleMic()} aria-label={micLabel} title={micLabel} aria-pressed={micActive}><Icon name={canInterrupt ? 'pause' : 'mic'} size={23}/></button>
         <div className="command-status" aria-live="polite"><strong>{voicePrompt}</strong><span>{lastResponse || (micActive ? 'Скажите «Прими заказ» или «Где больше заказов?»' : 'Включите микрофон или введите команду')}</span></div>
         <form onSubmit={submitCommand} className="command-form"><label className="sr-only" htmlFor="command">Команда</label><input id="command" value={command} onChange={event => setCommand(event.target.value)} placeholder="Например: только от 300 рублей" autoComplete="off" maxLength={240} disabled={!state}/><button className="icon-button" aria-label="Отправить команду" title="Отправить команду" disabled={!state || !command.trim() || busy}><Icon name="send" size={18}/></button></form>
       </div></footer>

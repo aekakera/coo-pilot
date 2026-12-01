@@ -21,7 +21,8 @@ Copy-Item -LiteralPath "$repository/frontend/src/fonts/Onest.ttf" -Destination $
 Copy-Item -LiteralPath "$repository/frontend/src/fonts/OFL.txt" -Destination "$assets/Onest-OFL.txt"
 Copy-Item -LiteralPath "$repository/frontend/public/licenses/lucide.txt" -Destination "$assets/Lucide-LICENSE.txt"
 Copy-Item -LiteralPath "$repository/android/offline/python/device_replay.py" -Destination $python
-foreach ($module in '__init__.py','ai.py','analytics.py','commands.py','data.py','gigachat.py','rules.py','simulator.py') {
+Copy-Item -LiteralPath "$repository/android/offline/python/assistant_relay.py" -Destination $python
+foreach ($module in '__init__.py','ai.py','analytics.py','commands.py','data.py','demo_scene.py','gigachat.py','rules.py','simulator.py') {
     Copy-Item -LiteralPath "$repository/backend/drive_copilot/$module" -Destination "$python/backend/drive_copilot"
 }
 New-Item -ItemType File -Force -Path "$python/backend/__init__.py" | Out-Null
@@ -30,14 +31,35 @@ Copy-Item -LiteralPath "$repository/config/rules.json" -Destination "$python/con
 Copy-Item -LiteralPath "$repository/config/gigachat-root.pem" -Destination "$python/config"
 Copy-Item -LiteralPath "$repository/prompts/general_questions.md" -Destination "$python/prompts"
 $downloaded = Join-Path $repository '.runtime/models'
-$bundleFiles = @{
-    'vosk-model-small-ru-0.22.zip' = 'vosk-model-small-ru-0.22.zip'
-    'driver-vits/model.onnx' = 'voice.onnx'
-    'driver-vits/vocab.json' = 'vocab.json'
-    'driver-vits/README.md' = 'Voice-MODEL-CARD.md'
+function Get-VerifiedAsset($name, $url, $hash) {
+    $target = Join-Path $downloaded $name
+    if (!(Test-Path -LiteralPath $target)) {
+        & curl.exe -fLsS --retry 2 -o "$target.part" $url
+        if ($LASTEXITCODE -ne 0) { throw "Could not download $name." }
+        if ((Get-FileHash -LiteralPath "$target.part").Hash -ne $hash) { throw "Unexpected checksum for $name." }
+        Move-Item -LiteralPath "$target.part" -Destination $target
+    } elseif ((Get-FileHash -LiteralPath $target).Hash -ne $hash) {
+        throw "Unexpected checksum for $name. Replace the local file with the official release."
+    }
+    return $target
 }
-foreach ($from in $bundleFiles.Keys) {
-    Copy-Item -LiteralPath "$downloaded/$from" -Destination "$assets/models/$($bundleFiles[$from])"
+New-Item -ItemType Directory -Force -Path $downloaded,"$assets/models/supertonic" | Out-Null
+$voiceRelease = 'sherpa-onnx-supertonic-3-tts-int8-2026-05-11'
+$voiceArchive = Get-VerifiedAsset "$voiceRelease.tar.bz2" "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$voiceRelease.tar.bz2" '82FA96F91C4EF8ABAAE3A14A3F4153FACF88BED821D1F7331CEC2700F432C427'
+$null = Get-VerifiedAsset 'sherpa-onnx-2.0.3.aar' 'https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar' '4C766E2E74C9D33D595338C21FE3B305C73BA45D47E96A235675C33142A2EC50'
+$voiceLicense = Get-VerifiedAsset 'Supertonic-3-OpenRAIL-M.txt' 'https://huggingface.co/Supertone/supertonic-3/resolve/main/LICENSE' '0D944A9110FED9A9602D60E0423A272903E7BD21AB060490774EFC77C2275E9F'
+$voiceFiles = @('duration_predictor.int8.onnx', 'text_encoder.int8.onnx', 'vector_estimator.int8.onnx', 'vocoder.int8.onnx', 'tts.json', 'unicode_indexer.bin', 'voice.bin', 'LICENSE')
+$voiceMembers = $voiceFiles | ForEach-Object { "$voiceRelease/$_" }
+& tar.exe -xf $voiceArchive -C $downloaded @voiceMembers
+if ($LASTEXITCODE -ne 0) { throw 'Could not extract Supertonic 3.' }
+foreach ($file in $voiceFiles) {
+    Copy-Item -LiteralPath "$downloaded/$voiceRelease/$file" -Destination "$assets/models/supertonic/$file"
+}
+Copy-Item -LiteralPath $voiceLicense -Destination "$assets/models/supertonic/OpenRAIL-M.txt"
+Copy-Item -LiteralPath "$downloaded/vosk-model-small-ru-0.22.zip" -Destination "$assets/models"
+foreach ($old in 'voice.onnx','vocab.json','Voice-MODEL-CARD.md') {
+    $oldAsset = Join-Path "$assets/models" $old
+    if (Test-Path -LiteralPath $oldAsset) { Remove-Item -LiteralPath $oldAsset }
 }
 if (!$Gradle) {
     $cached = Join-Path $env:USERPROFILE '.gradle/wrapper/dists/gradle-9.6.0-bin'

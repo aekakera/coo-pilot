@@ -1,6 +1,7 @@
 """Local-first HTTP and WebSocket entry point for DRIVE COPILOT."""
 
 import asyncio
+import io
 import json
 import os
 import re
@@ -15,6 +16,7 @@ from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import Request as TileRequest, urlopen
 from uuid import uuid4
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
@@ -26,6 +28,7 @@ from starlette.concurrency import run_in_threadpool
 from . import ai, analytics
 from .commands import parse_command
 from .data import ROOT, DatasetError, Store
+from .demo_scene import SceneError
 from .rules import Rules
 from .simulator import Replay, real_time
 
@@ -35,6 +38,13 @@ MAX_UPLOAD = 256_000_000
 DIST = ROOT / "frontend" / "dist"
 DEFAULT_DEMO_SHIFT = "102"
 RASTER_TILE_LIMIT = 512 * 1024
+ANDROID_DEMO_SOURCES = (
+    'src/ru/drivecopilot/mobile/MainActivity.java', 'src/ru/drivecopilot/mobile/DemoSceneView.java',
+    'src/ru/drivecopilot/mobile/DriveApi.java', 'src/ru/drivecopilot/mobile/DriverVoice.java',
+    'src/ru/drivecopilot/mobile/DriverUi.java', 'src/ru/drivecopilot/mobile/NativeDriverMap.java',
+    'src/ru/drivecopilot/mobile/NativeMapNetwork.java',
+    'offline/java/ru/drivecopilot/mobile/OfflineDriveApi.java', 'offline/java/ru/drivecopilot/mobile/OfflineSpeech.java',
+)
 
 
 def store_path():
@@ -66,6 +76,11 @@ class Command(BaseModel):
     real_ts: str | None = Field(default=None, max_length=50)
 
 
+class AssistantQuestion(BaseModel, extra="forbid"):
+    text: str = Field(min_length=1, max_length=240)
+    dialogue: list[tuple[str, str]] = Field(default_factory=list, max_length=3)
+
+
 class Expenses(Selection):
     day: date
     fuel: int | None = Field(default=None, ge=0, le=100000)
@@ -79,6 +94,27 @@ class SpeechStart(BaseModel):
 class Synthesis(BaseModel):
     text: str = Field(min_length=1, max_length=180)
     lang: Literal["ru"] = "ru"
+
+
+class SceneEdit(BaseModel):
+    revision: int = Field(ge=0)
+    config: dict
+
+
+class SceneAccept(BaseModel):
+    order_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+class SceneEvent(BaseModel):
+    event_id: int = Field(ge=1, le=9999)
+
+
+class SceneVoice(BaseModel):
+    automatic_replies: bool
+
+
+class SceneReset(BaseModel):
+    start: bool = False
 
 
 def validate_real(value):
@@ -146,19 +182,42 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
     async def model_connection():
         return await ai.model_connection()
 
+    @app.get("/api/assistant/session")
+    def assistant_session():
+        if not demo_only:
+            raise HTTPException(404)
+        return {"configured": ai.general_questions_available()}
+
+    @app.post("/api/assistant/question")
+    async def assistant_question(question: AssistantQuestion):
+        if not demo_only:
+            raise HTTPException(404)
+        if not ai.general_questions_available():
+            raise HTTPException(503, "GigaChat на сервере пока не настроен.")
+        text = " ".join(question.text.split())
+        if not text or any(len(prompt) > 240 or len(reply) > 180 for prompt, reply in question.dialogue):
+            raise HTTPException(422, "Проверьте длину вопроса и сообщений.")
+        try:
+            intent, answer = await ai.assistant_message(text, read_shift=True, dialogue=tuple(question.dialogue),
+                                                        report_errors=True)
+        except ai.AssistantConnectionError as error:
+            raise HTTPException(error.status, error.server_message) from None
+        return {"action": intent["action"] if intent else None, "answer": answer}
+
     @app.get("/api/map/tiles/{zoom}/{x}/{y}.png", include_in_schema=False)
-    def map_tile(zoom: int, x: int, y: int):
+    def map_tile(zoom: int, x: int, y: int, hd: bool = False):
         key = app.state.raster_key
         if not key or not (2 <= zoom <= 19 and 0 <= x < 2**zoom and 0 <= y < 2**zoom):
             raise HTTPException(404, "Тайл карты недоступен.")
         query = urlencode({"key": key})
-        url = f"https://tile0.maps.2gis.com/v2/tiles/online_sd/{zoom}/{x}/{y}.png?{query}"
+        tileset, size = ("online_hd", 512) if hd else ("online_sd", 256)
+        url = f"https://tile0.maps.2gis.com/v2/tiles/{tileset}/{zoom}/{x}/{y}.png?{query}"
         try:
             req = TileRequest(url, headers={"User-Agent": "DriveCopilot/1.0"})
             with urlopen(req, timeout=6) as tile:
                 image = tile.read(RASTER_TILE_LIMIT + 1)
             if (len(image) > RASTER_TILE_LIMIT or image[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
-                    or image[16:24] != struct.pack(">II", 256, 256)):
+                    or image[16:24] != struct.pack(">II", size, size)):
                 raise ValueError("Invalid raster tile")
         except (URLError, OSError, ValueError):
             raise HTTPException(502, "2ГИС не загрузил карту.") from None
@@ -202,8 +261,117 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
         with lock:
             current = replay_for(request, response)
             result = Replay(app.state.store, app.state.rules, current.session_id, shift, current.profile)
+            result.scene = current.scene
             sessions[current.session_id] = result
             return project(result)
+
+    @app.get("/api/scene")
+    def demo_scene(request: Request, response: Response):
+        with lock:
+            replay = replay_for(request, response)
+            return replay.scene.project(replay.profile.cost_per_km)
+
+    @app.get("/api/scene/editor")
+    def scene_editor(request: Request, response: Response):
+        with lock:
+            replay = replay_for(request, response)
+            return replay.scene.editor(replay.profile.cost_per_km)
+
+    @app.get("/api/scene/android-source")
+    def scene_android_source():
+        paths = [ROOT / 'android' / name for name in ANDROID_DEMO_SOURCES]
+        if not all(path.is_file() for path in paths):
+            raise HTTPException(404, "Java-исходники недоступны в этой сборке.")
+        with io.BytesIO() as data:
+            with ZipFile(data, 'w', compression=ZIP_DEFLATED) as archive:
+                for path in paths:
+                    archive.write(path, path.relative_to(ROOT).as_posix())
+            return Response(data.getvalue(), media_type='application/zip', headers={
+                'Content-Disposition': 'attachment; filename="Drive-Copilot-Android-Java.zip"',
+            })
+
+    @app.post("/api/scene/editor")
+    def edit_scene(edit: SceneEdit, request: Request, response: Response):
+        with lock:
+            replay = replay_for(request, response)
+            scene = replay.scene
+            if edit.revision != scene.revision:
+                raise HTTPException(409, "Сцену уже изменили. Загрузите текущую версию.")
+            try:
+                scene.update(edit.revision, edit.config)
+            except SceneError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            return scene.editor(replay.profile.cost_per_km)
+
+    @app.post("/api/scene/start")
+    def start_scene(request: Request, response: Response):
+        with lock:
+            replay = replay_for(request, response)
+            try:
+                replay.scene.start()
+            except SceneError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            replay.playback("pause", None)
+            return replay.scene.project(replay.profile.cost_per_km)
+
+    @app.post("/api/scene/accept")
+    def accept_scene_order(accepted: SceneAccept, request: Request, response: Response):
+        with lock:
+            replay = replay_for(request, response)
+            try:
+                replay.scene.accept(accepted.order_id, replay.profile.cost_per_km)
+            except SceneError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            return replay.scene.project(replay.profile.cost_per_km)
+
+    @app.post("/api/scene/editor/trigger")
+    def trigger_scene_event(event: SceneEvent, request: Request, response: Response):
+        with lock:
+            replay = replay_for(request, response)
+            try:
+                replay.scene.trigger(event.event_id)
+            except SceneError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            return replay.scene.editor(replay.profile.cost_per_km)
+
+    @app.post("/api/scene/editor/reset")
+    def reset_scene_run(reset: SceneReset, request: Request, response: Response):
+        with lock:
+            replay = replay_for(request, response)
+            if reset.start:
+                replay.playback("pause", None)
+            replay.scene.reset(start=reset.start)
+            return replay.scene.project(replay.profile.cost_per_km)
+
+    @app.post("/api/scene/voice")
+    def scene_voice(settings: SceneVoice, request: Request, response: Response):
+        with lock:
+            replay = replay_for(request, response)
+            replay.scene.automatic_replies(settings.automatic_replies)
+            return replay.scene.project(replay.profile.cost_per_km)
+
+    @app.post("/api/scene/command")
+    async def scene_command(cmd: Command, request: Request, response: Response):
+        text = " ".join(cmd.text.split())
+        if not text:
+            raise HTTPException(422, "Введите вопрос или команду.")
+        validate_real(cmd.real_ts)
+        intent, answer = parse_command(text), None
+        with lock:
+            replay = replay_for(request, response)
+            scene = replay.scene
+            run = scene.run_id
+            dialogue = tuple(scene.dialogue)
+        if intent is None and ai.general_questions_available():
+            intent, answer = await ai.assistant_message(text, read_shift=True, dialogue=dialogue)
+        with lock:
+            if scene.run_id != run:
+                raise HTTPException(409, "Симуляция перезапустилась. Повторите запрос.")
+            if answer:
+                scene.dialogue.append((text, answer))
+            result = scene.command(text, intent, answer or "GigaChat недоступен. Попробуйте ещё раз.", cmd.order_id,
+                                   sessions.get(replay.session_id, replay).profile.cost_per_km)
+            return result | {"source": "rules" if intent else "gigachat" if answer else "unavailable"}
 
     @app.post("/api/playback")
     def playback(change: Playback, request: Request, response: Response):
@@ -260,18 +428,21 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
                     "GigaChat не подключён к серверу."
                 )) | {"source": "unavailable"}
             run_id = replay.run_id
+            dialogue = tuple(replay.dialogue)
             replay.tick()
             focus = replay.command_order()
             original_id = focus["order_id"] if focus else None
         answer = None
         if intent is None:
-            intent, answer = await ai.assistant_message(text, read_shift=True)
+            intent, answer = await ai.assistant_message(text, read_shift=True, dialogue=dialogue)
         with lock:
             current = sessions.get(replay.session_id)
             if current is None or current.run_id != run_id:
                 raise HTTPException(409, "Смена изменилась во время обработки команды.")
             order_id = cmd.order_id or original_id
             if intent is None:
+                if answer and demo:
+                    replay.dialogue.append((text, answer))
                 return replay.command(None, text, order_id, driver_end, focus_locked=True, general_answer=(
                     answer or "GigaChat не ответил. Попробуйте ещё раз."
                 )) | {"source": "gigachat" if answer else "unavailable"}
@@ -290,13 +461,18 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
     @app.post("/api/speech/{speech_id}/check")
     def speech_check(speech_id: str, request: Request, response: Response):
         with lock:
-            return {"valid": replay_for(request, response).check_speech(speech_id)}
+            replay = replay_for(request, response)
+            engine = replay.scene if speech_id.startswith("scene-") else replay
+            return {"valid": engine.check_speech(speech_id)}
 
     @app.post("/api/speech/{speech_id}/start")
     def speech_start(speech_id: str, start: SpeechStart, request: Request, response: Response):
         at = validate_real(start.real_ts)
         with lock:
-            return {"recorded": replay_for(request, response).start_speech(speech_id, at)}
+            replay = replay_for(request, response)
+            if speech_id.startswith("scene-"):
+                return {"recorded": replay.scene.start_speech(speech_id, at.isoformat(timespec="milliseconds"))}
+            return {"recorded": replay.start_speech(speech_id, at)}
 
     @app.get("/api/log.csv")
     def log_export(request: Request, response: Response):
@@ -328,7 +504,9 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
             with lock:
                 replay = replay_for(request, response)
                 replay.tick()
-                if not any(item["text"] == body.text for item in replay.pending.values()):
+                replay.scene.tick()
+                if not (any(item["text"] == body.text for item in replay.pending.values()) or
+                        any(item["speech"]["text"] == body.text for item in replay.scene.pending.values())):
                     raise HTTPException(404, "Ответ завершён или недоступен в этой смене.")
         try:
             wav = await ai.synthesize(body.text, body.lang)

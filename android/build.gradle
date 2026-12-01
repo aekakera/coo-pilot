@@ -13,8 +13,8 @@ android {
         applicationId 'ru.drivecopilot.mobile'
         minSdk 26
         targetSdk 35
-        versionCode 12
-        versionName '4.4'
+        versionCode 14
+        versionName '4.5'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
     }
     sourceSets.main {
@@ -57,5 +57,6 @@ chaquopy {
 
 dependencies {
     implementation 'com.alphacephei:vosk-android:0.3.75'
-    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.24.3'
+    implementation files('../.runtime/models/sherpa-onnx-2.0.3.aar')
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.2.10'
 }

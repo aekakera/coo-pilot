@@ -134,10 +134,17 @@ final class OfflineDriveApi extends DriveApi {
 
     @Override JSONObject state() throws IOException { return object("state"); }
     @Override JSONObject command(String text, String orderId, String realTs) throws IOException {
+        return object("command", text, orderId, realTs, online());
+    }
+    @Override JSONObject scene(String action, JSONObject payload) throws IOException {
+        JSONObject result = object("scene", action, payload == null ? null : payload.toString(), online());
+        if (result.has("error")) throw new IOException(result.optString("error"));
+        return result;
+    }
+    private boolean online() {
         ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
         NetworkCapabilities network = manager == null ? null : manager.getNetworkCapabilities(manager.getActiveNetwork());
-        boolean online = network != null && network.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
-        return object("command", text, orderId, realTs, online);
+        return network != null && network.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
     }
     @Override JSONObject playback(String action, double speed) throws IOException { return object("playback", action, speed); }
     @Override JSONObject profile(JSONObject patch) throws IOException { return object("profile", patch.toString()); }
@@ -152,12 +159,8 @@ final class OfflineDriveApi extends DriveApi {
     @Override JSONObject shift(String dataset, String shiftId) throws IOException { return object("shift", dataset, shiftId); }
 
     @Override JSONObject model() throws IOException {
-        if (hasAssistantKey()) return object("assistant_status");
-        JSONObject status = new JSONObject();
-        try {
-            status.put("status", "ready").put("model", "Команды на устройстве · Vosk и VITS");
-        } catch (JSONException impossible) { throw new AssertionError(impossible); }
-        return status;
+        if (!online()) return fields("status", "offline", "error", "Для ответа GigaChat нужен интернет.");
+        return object("assistant_status");
     }
 
     @Override byte[] exportLog() throws IOException { return invoke("log").toString().getBytes(StandardCharsets.UTF_8); }
@@ -165,12 +168,12 @@ final class OfflineDriveApi extends DriveApi {
     @Override byte[] mapTile(String tile) throws IOException {
         String key = mapSettings.getString("raster-key", "");
         if (key.isEmpty() || !tile.matches("\\d{1,2}/\\d{1,7}/\\d{1,7}")) throw new IOException("Карта 2ГИС недоступна.");
-        URL url = new URL("https://tile0.maps.2gis.com/v2/tiles/online_sd/" + tile + ".png?key=" + key);
+        URL url = new URL("https://tile0.maps.2gis.com/v2/tiles/online_hd/" + tile + ".png?key=" + key);
         HttpURLConnection connection = (HttpURLConnection) url.openConnection();
         connection.setInstanceFollowRedirects(false);
         connection.setConnectTimeout(5000);
         connection.setReadTimeout(6000);
-        connection.setRequestProperty("User-Agent", "DriveCopilot-Android/4.4");
+        connection.setRequestProperty("User-Agent", "DriveCopilot-Android/4.5");
         try {
             if (connection.getResponseCode() != 200) throw new IOException("Не удалось загрузить карту 2ГИС.");
             try (InputStream input = connection.getInputStream(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
