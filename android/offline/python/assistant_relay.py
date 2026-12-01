@@ -13,9 +13,10 @@ class RelayUnavailable(Exception):
 
 
 class AssistantRelay:
-    def __init__(self, client=None):
+    def __init__(self, client=None, *, proxy=""):
         self.client = client if client is not None else httpx.AsyncClient(
-            base_url=DEFAULT_ORIGIN, timeout=httpx.Timeout(15, connect=5), trust_env=False,
+            base_url=DEFAULT_ORIGIN, timeout=httpx.Timeout(15, connect=5), proxy=proxy or None,
+            trust_env=False,
         )
 
     @staticmethod
