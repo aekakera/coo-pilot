@@ -8,6 +8,8 @@ import android.content.res.Configuration;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.ArrayAdapter;
 import android.widget.LinearLayout;
@@ -99,9 +101,8 @@ public final class CompetitionActivity extends Activity implements DriverVoice.L
     }
 
     private void visual() {
-        boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                == Configuration.UI_MODE_NIGHT_YES;
-        ui = new DriverUi(this,dark);
+        String theme = DriverUi.theme(DriverLocale.settings(this));
+        ui = new DriverUi(this,!theme.equals("light"),theme.equals("night"));
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         content = ui.column();
@@ -167,7 +168,19 @@ public final class CompetitionActivity extends Activity implements DriverVoice.L
         ArrayList<String> labels = new ArrayList<>();
         for (JSONObject source : sources)
             labels.add((source.optBoolean("training")?"Тренировочная ":"Импортированная ")+source.optString("shift"));
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels);
+        selector.setPopupBackgroundDrawable(ui.shape(ui.surface,12,true));
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels) {
+            @Override public View getView(int position, View recycled, ViewGroup parent) {
+                return themeChoice(super.getView(position,recycled,parent));
+            }
+            @Override public View getDropDownView(int position, View recycled, ViewGroup parent) {
+                return themeChoice(super.getDropDownView(position,recycled,parent));
+            }
+            private View themeChoice(View view) {
+                ((TextView) view).setTextColor(ui.text);
+                return view;
+            }
+        };
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         selector.setAdapter(adapter);
     }
@@ -197,9 +210,16 @@ public final class CompetitionActivity extends Activity implements DriverVoice.L
             fillOrders();
         }
         boolean ready = !busy && microphoneChecked && soundChecked && voice != null && voice.isListening();
-        if (start != null) start.setEnabled(ready && !sources.isEmpty() && selector.getSelectedItemPosition() >= 0
-                && (run == null || !run.optString("phase").equals("saved") || run.optInt("seconds")>=600));
-        if (retry != null) retry.setEnabled(ready);
+        if (start != null) {
+            boolean canStart = ready && !sources.isEmpty() && selector.getSelectedItemPosition() >= 0
+                    && (run == null || !run.optString("phase").equals("saved") || run.optInt("seconds")>=600);
+            start.setEnabled(canStart);
+            start.setAlpha(canStart ? 1f : .45f);
+        }
+        if (retry != null) {
+            retry.setEnabled(ready);
+            retry.setAlpha(ready ? 1f : .45f);
+        }
     }
 
     private void fillOrders() {

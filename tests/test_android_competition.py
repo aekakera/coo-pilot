@@ -46,3 +46,10 @@ def test_native_competition_uses_one_fixed_run_and_actual_playback(tmp_path, mon
     assert restored.competition_log(run) == before
     saved = json.loads(restored.competition("setup",None))["run"]
     assert saved["id"] == run and saved["phase"] == "saved" and saved["recoverable"]
+
+    clock[0] = 605
+    assert json.loads(restored.competition("setup", None))["run"]["phase"] == "saved"
+    assert call("state", id=run)["phase"] == "finished"
+    finished = json.loads(DeviceReplay(tmp_path).competition("setup", None))["run"]
+    assert finished["id"] == run and finished["phase"] == "finished" and finished["seconds"] == 600
+    assert not finished["recoverable"] and DeviceReplay(tmp_path).competition_log(run) == before

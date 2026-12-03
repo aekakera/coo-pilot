@@ -63,11 +63,16 @@ class Journal:
                     id TEXT PRIMARY KEY, owner TEXT NOT NULL, dataset TEXT, shift TEXT, parent TEXT,
                     start_ms INTEGER, offset_min INTEGER, aborted INTEGER DEFAULT 0);
                 CREATE INDEX IF NOT EXISTS semifinal_owner ON semifinal_runs(owner,start_ms);
+                CREATE TABLE IF NOT EXISTS semifinal_finished (run TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS semifinal_speech (
                     run TEXT, key TEXT, wall_ms INTEGER, phrase TEXT, PRIMARY KEY(run,key));
                 CREATE TABLE IF NOT EXISTS semifinal_audit (
                     run TEXT, turn TEXT, entry TEXT, PRIMARY KEY(run,turn));
             """)
+
+    def finish(self, run_id):
+        with self.store.connect() as db:
+            db.execute("INSERT OR IGNORE INTO semifinal_finished (run) VALUES (?)", (run_id,))
 
     def export(self, owner, run_id):
         with self.store.connect() as db:
@@ -110,6 +115,7 @@ class Run:
         self.turns = OrderedDict()
         self.turn_audit = {}
         self.closed = False
+        self.finished = False
         self.reply = None
         self.lock = RLock()
 
@@ -137,10 +143,14 @@ class Run:
 
     def snapshot(self):
         self.tick()
-        if self.elapsed() < DURATION and not self.closed:
+        elapsed = self.elapsed()
+        if elapsed < DURATION and not self.closed:
             self.offer_advice()
-        return {"id": self.id, "phase": "finished" if self.elapsed() >= DURATION or self.closed else "running",
-                "seconds": math.floor(self.elapsed()), "duration": DURATION, "playback": 1,
+        elif not self.closed and not self.finished:
+            self.journal.finish(self.id)
+            self.finished = True
+        return {"id": self.id, "phase": "finished" if self.finished or self.closed else "running",
+                "seconds": math.floor(elapsed), "duration": DURATION, "playback": 1,
                 **self.market.line(), "pending": [item.public() for item in self.pending.values() if not item.lease],
                 "conditions": {"min_fare": self.conditions.min_fare, "max_pickup_km": self.conditions.max_pickup_km,
                                "excluded_zone": self.conditions.excluded_zone},
@@ -374,13 +384,18 @@ class Runs:
 
     def latest(self, owner):
         with self.journal.store.connect() as db:
-            row = db.execute("SELECT * FROM semifinal_runs WHERE owner=? ORDER BY start_ms DESC LIMIT 1", (owner,)).fetchone()
+            row = db.execute("""SELECT *, EXISTS(SELECT 1 FROM semifinal_finished AS f WHERE f.run=r.id) AS finished
+                                FROM semifinal_runs AS r WHERE owner=? ORDER BY start_ms DESC LIMIT 1""",
+                             (owner,)).fetchone()
         if not row:
             return None
         active = self.get(owner, row["id"])
         if active and not active.closed:
             with active.lock:
                 return active.snapshot()
+        if row["finished"]:
+            return {"id": row["id"], "phase": "finished", "seconds": DURATION, "duration": DURATION,
+                    "recoverable": False}
         elapsed = min(DURATION, max(0, (round(time.time()*1000)-row["start_ms"])//1000))
         return {"id": row["id"], "phase": "saved", "seconds": elapsed, "duration": DURATION,
                 "recoverable": elapsed < 120 and row["parent"] is None and not row["aborted"]}
