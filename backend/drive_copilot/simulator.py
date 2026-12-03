@@ -128,7 +128,7 @@ class Replay:
                 if item["driver_zone"]:
                     self.zone = item["driver_zone"]
                 self.notices[item["order_id"]] = (item, event_time + timedelta(seconds=self.rules.config["notification_ttl_s"]))
-            elif self.decisions.get(item["order_id"]) == item["bid_price"]:
+            elif item["bid_price"] is not None and self.decisions.get(item["order_id"]) == item["bid_price"]:
                 self.completed[item["order_id"]] = item["bid_price"]
                 trip = self.store.orders(self.shift["dataset"], [item["order_id"]], event_time).get(item["order_id"], {})
                 self.completed_rides[item["order_id"]] = {**item, "trip_distance_m": trip.get("trip_distance_m")}
@@ -197,14 +197,17 @@ class Replay:
     def is_muted(self):
         return self.muted_until is not None and datetime.now(UTC) < self.muted_until
 
-    def queue_speech(self, text, action="info", *, order=None, bid=None, proactive=False, driver_end=None, order_id=None):
+    def queue_speech(self, text, action="info", *, order=None, bid=None, proactive=False, driver_end=None, order_id=None,
+                     required_orders=()):
         key = uuid4().hex
+        quotes = {item["order_id"]: self.quote(item) for item in required_orders}
+        if order is not None:
+            quotes[order["order_id"]] = self.quote(order)
         item = {
             "id": key, "text": text, "action": action, "bid": bid,
             "order_id": order["order_id"] if order else order_id,
             "expires_at": order.get("expires_at") if order else None,
-            "requires_order": order is not None,
-            "quote": self.quote(order) if order else None,
+            "quotes": quotes,
             "proactive": proactive, "driver_end": driver_end,
             "deadline": time.monotonic() + (4 if proactive else 15), "checked": None, "display_seq": None,
         }
@@ -222,18 +225,19 @@ class Replay:
     def speech_valid(self, item):
         if time.monotonic() >= item["deadline"]:
             return False
-        if item["requires_order"]:
-            order_id = item["order_id"]
-            if order_id not in self.visible or order_id in self.decisions or order_id in self.dismissed:
+        for order_id, quote in item["quotes"].items():
+            order = self.visible.get(order_id)
+            if order is None or order_id in self.decisions or order_id in self.dismissed:
                 return False
-            if self.quote(self.visible[order_id]) != item["quote"]:
+            if self.quote(order) != quote:
                 return False
-            if item["expires_at"] and self.now >= parse_time(item["expires_at"]):
+            if order["expires_at"] and self.now >= parse_time(order["expires_at"]):
                 return False
-            if item["proactive"] and (not self.visible[order_id]["eligible"] or
-                                     self.visible[order_id]["score"] < self.rules.config["recommend_score"]):
-                return False
-        return not item["proactive"] or (self.playing and self.now < self.end and not self.is_muted())
+        if not item["proactive"]:
+            return True
+        order = self.visible.get(item["order_id"])
+        return bool(order and order["eligible"] and order["score"] >= self.rules.config["recommend_score"]
+                    and self.playing and self.now < self.end and not self.is_muted())
 
     def check_speech(self, key):
         self.tick()
@@ -255,7 +259,7 @@ class Replay:
         self.tick()
         self.log("assistant", item["action"], item["text"], item["order_id"], item["bid"], at,
                  replace=item["display_seq"])
-        if item["requires_order"]:
+        if item["order_id"] in item["quotes"]:
             self.last_spoken_order = item["order_id"]
         if item["driver_end"] is not None:
             delay = (at - item["driver_end"]).total_seconds()
@@ -304,7 +308,7 @@ class Replay:
         self.tick()
         total = (self.end - self.start).total_seconds()
         return {
-            "shift": self.shift, "now": stamp(self.now), "playing": self.playing, "speed": self.speed,
+            "shift": self.shift, "now": stamp(self.now), "playing": self.playing, "speed": self.speed, "run_id": self.run_id,
             "zone": self.zone, "progress": (self.now - self.start).total_seconds() / total if total else 0,
             "orders": [o for o in self.ranked() if o["order_id"] in self.feed],
             "recommendation": self.recommendation(),
@@ -328,28 +332,41 @@ class Replay:
             "recent_dialogue": [{"speaker": row["speaker"], "text": row["text"][:180]} for row in self.history[-4:]],
         }
 
-    def command(self, intent, text, target, driver_end, *, focus_locked=False, general_answer=None, defer_reply=False):
+    def decide_order(self, action, order, fare=None):
+        """Record a decision on the observation prepared under the session lock."""
+        if order is None or order["decision"] or self.now >= self.end:
+            return False, "Заказ уже недоступен."
+        key = order["order_id"]
+        if key in self.decisions or key in self.dismissed:
+            return False, "Заказ уже недоступен."
+        if action == "skip":
+            self.dismissed.add(key)
+            answer = "Заказ пропущен."
+        elif action in {"bid", "accept"}:
+            fare = order["price"] if action == "accept" else fare
+            self.decisions[key] = fare
+            answer = f"Ставка {fare} рублей записана."
+        else:
+            return False, "Действие с заказом недоступно."
+        self.order_dirty = True
+        return True, answer
+
+    def command(self, intent, text, target, driver_end, *, focus_locked=False, general_answer=None, defer_reply=False,
+                record=True):
         self.tick()
         action = intent.get("action", "") if intent else ""
         value = intent.get("value") if intent else None
-        target = target or (intent or {}).get("order_id")
+        target = (intent or {}).get("order_id") or target
         order = self.visible.get(str(target)) if target is not None or focus_locked else self.command_order()
         self.pending = {key: item for key, item in self.pending.items() if not item["proactive"]}
         linked = order["order_id"] if order and action in {"bid", "accept", "skip", "repeat", "explain"} else None
         offer = (value if action == "bid" else order["price"] if action == "accept" else None) if linked and not order["decision"] else None
-        self.log("driver", "command", text, linked, offer, driver_end)
+        if record:
+            self.log("driver", "command", text, linked, offer, driver_end)
         detail = None
+        required_orders = ()
         if action in {"bid", "accept", "skip"}:
-            if order is None or order["decision"] or self.now >= self.end:
-                answer = "Заказ уже недоступен."
-            elif action == "skip":
-                self.dismissed.add(linked)
-                self.order_dirty = True
-                answer = "Заказ пропущен."
-            else:
-                self.decisions[linked] = offer
-                self.order_dirty = True
-                answer = f"Ставка {offer} рублей записана."
+            _, answer = self.decide_order(action, order, offer)
         elif action in {"min_fare", "max_pickup_km", "set_filters", "exclude_zone", "reset_filters"}:
             answer = self.set_filters(action, intent)
         elif action == "earnings":
@@ -398,6 +415,7 @@ class Replay:
                     answer = f"Подходит только заказ {linked}, {detail['price']} рублей."
                 else:
                     alternative = options[1]
+                    required_orders = (alternative,)
                     answer = f"У заказа {linked} {detail['score']} из 100, у заказа {alternative['order_id']} {alternative['score']} из 100."
         elif action in {"repeat", "explain"}:
             if order is None:
@@ -423,11 +441,12 @@ class Replay:
             answer = "Не понял команду. Попробуйте «сравни заказы» или «какие команды»."
         if defer_reply:
             return answer, detail, linked
-        return self.reply_to_command(answer, detail, linked, driver_end)
+        return self.reply_to_command(answer, detail, linked, driver_end, required_orders=required_orders)
 
-    def reply_to_command(self, answer, detail, linked, driver_end):
+    def reply_to_command(self, answer, detail, linked, driver_end, *, required_orders=()):
         seq = self.log("assistant", "info", answer, linked)
-        speech = self.queue_speech(answer, order=detail, order_id=linked, driver_end=driver_end)
+        speech = self.queue_speech(answer, order=detail, order_id=linked, driver_end=driver_end,
+                                   required_orders=required_orders)
         self.pending[speech["id"]]["display_seq"] = seq
         return {"text": answer, "speech": speech}
 

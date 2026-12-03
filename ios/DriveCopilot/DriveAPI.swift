@@ -72,6 +72,11 @@ struct DriverReply: Decodable {
     let speech: DriverSpeech?
 }
 
+struct CopilotConnection: Decodable {
+    let status: String
+    let model: String?
+}
+
 actor DriveAPI {
     private struct Action: Encodable { let action: String }
     private struct Command: Encodable { let text: String; let orderId: String?; let realTs: String? }
@@ -80,6 +85,13 @@ actor DriveAPI {
     private struct Validity: Decodable { let valid: Bool }
     private struct Transcript: Decodable { let text: String }
     private struct Failure: Decodable { let detail: String }
+    private struct CopilotQuestion: Encodable {
+        let text: String
+        let facts = ""
+        let dialogue: [[String]]
+        let language: DriverLanguage
+    }
+    private struct CopilotAnswer: Decodable { let answer: String }
     private struct Profile: Encodable {
         let minFare: Int
         let maxPickupKm: Double?
@@ -125,6 +137,15 @@ actor DriveAPI {
 
     func command(_ text: String, orderId: String?, at: Date?) async throws -> DriverReply {
         try await post(DriverReply.self, "command", Command(text: text, orderId: orderId, realTs: at.map(Self.timestamp)))
+    }
+
+    func ask(_ text: String, language: DriverLanguage, dialogue: [[String]]) async throws -> String {
+        try await post(CopilotAnswer.self, "coo/question",
+                       CopilotQuestion(text: text, dialogue: dialogue, language: language)).answer
+    }
+
+    func copilotConnection() async throws -> CopilotConnection {
+        try await decode(CopilotConnection.self, "agent/status")
     }
 
     func preferences(minFare: Int, maxPickupKm: Double?) async throws -> DriverState {

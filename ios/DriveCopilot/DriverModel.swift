@@ -1,6 +1,11 @@
 import Foundation
 import SwiftUI
 
+enum DriverLanguage: String, Codable, Hashable {
+    case russian = "ru"
+    case sakha = "sah"
+}
+
 @MainActor
 final class DriverModel: ObservableObject {
     enum VoiceState: Equatable { case idle, permission, recording, transcribing, reply }
@@ -13,6 +18,13 @@ final class DriverModel: ObservableObject {
     @Published private(set) var voiceState = VoiceState.idle
     @Published private(set) var busy = false
     @Published private(set) var logFile: URL?
+    @Published private(set) var connection: CopilotConnection?
+    @Published var language = DriverLanguage(rawValue: UserDefaults.standard.string(forKey: "drive_language") ?? "") ?? .russian {
+        didSet {
+            UserDefaults.standard.set(language.rawValue, forKey: "drive_language")
+            if language == .sakha { cancelInput(); cancelSpeech() }
+        }
+    }
     @Published var sound = UserDefaults.standard.object(forKey: "sounds") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(sound, forKey: "sounds")
@@ -28,6 +40,7 @@ final class DriverModel: ObservableObject {
     private var refreshing = false
     private var activeScene = true
     private var heard = Set<String>()
+    private var dialogue: [[String]] = []
 
     init() {
         audio.onSpeech = { [weak self] pcm, at in self?.transcribe(pcm, at: at) }
@@ -75,6 +88,35 @@ final class DriverModel: ObservableObject {
         await update { try await api.preferences(minFare: minFare, maxPickupKm: maxPickup) }
     }
 
+    func checkCopilot() async {
+        connection = nil
+        do {
+            connection = try await api.copilotConnection()
+        } catch {
+            if !Task.isCancelled { connection = CopilotConnection(status: "offline", model: nil) }
+        }
+    }
+
+    @discardableResult
+    func ask(_ text: String) async -> Bool {
+        let question = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240))
+        guard !busy, activeScene, !question.isEmpty else { return false }
+        busy = true
+        defer { busy = false }
+        cancelInput()
+        cancelSpeech()
+        do {
+            let answer = try await api.ask(question, language: language, dialogue: dialogue)
+            reply = answer
+            dialogue = Array((dialogue + [[question, String(answer.prefix(180))]]).suffix(2))
+            banner = ""
+            return true
+        } catch {
+            banner = error.localizedDescription
+            return false
+        }
+    }
+
     @discardableResult
     func submit(_ text: String, orderId: String? = nil, at: Date? = nil) async -> Bool {
         guard !busy, activeScene else { return false }
@@ -99,6 +141,7 @@ final class DriverModel: ObservableObject {
     }
 
     func toggleRecording() {
+        guard language == .russian else { return }
         switch voiceState {
         case .recording:
             audio.finishRecording()
@@ -216,7 +259,7 @@ final class DriverModel: ObservableObject {
 
     private func say(_ speech: DriverSpeech) {
         if heard.count > 512 { heard.removeAll(keepingCapacity: true) }
-        guard heard.insert(speech.id).inserted, sound, activeScene else { return }
+        guard heard.insert(speech.id).inserted, sound, activeScene, language == .russian else { return }
         cancelSpeech()
         audio.discardRecording()
         voiceState = .reply

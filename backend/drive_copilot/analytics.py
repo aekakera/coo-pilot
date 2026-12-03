@@ -2,8 +2,12 @@
 
 from collections import defaultdict
 from datetime import timedelta
+from decimal import Decimal, ROUND_HALF_UP
 
-from .data import parse_time
+from .data import parse_time, stamp
+from .finance_book import EXPENSE_FIELDS, expense_report_data, rubles
+from .finance_book import maintenance as maintenance
+from .finance_book import save_expense as save_expense
 
 PERIODS = {"day": 1, "week": 7, "month": 30}
 
@@ -35,21 +39,6 @@ def shift_summary(replay):
             "available": replay.shift["has_bids"], "zone": opportunity_zone(replay.demand)}
 
 
-def expense_scope(replay):
-    return (replay.session_id, replay.shift["dataset"], replay.shift["driver_id"])
-
-
-def save_expense(replay, fuel, other):
-    day = replay.now.date().isoformat()
-    with replay.store.connect() as db:
-        if fuel is None and other is None:
-            db.execute("DELETE FROM driver_expenses WHERE session_id=? AND dataset=? AND driver_id=? AND day=?",
-                       (*expense_scope(replay), day))
-        else:
-            db.execute("INSERT OR REPLACE INTO driver_expenses VALUES (?,?,?,?,?,?)",
-                       (*expense_scope(replay), day, fuel or 0, other or 0))
-
-
 def range_seconds(shifts, start, end):
     intervals = sorted((max(start, parse_time(row["shift_start"])), min(end, parse_time(row["shift_end"])))
                        for row in shifts)
@@ -62,73 +51,114 @@ def range_seconds(shifts, start, end):
     return round(seconds)
 
 
-def report(replay, period):
-    today = replay.now.date()
-    first_day = today - timedelta(days=PERIODS[period] - 1)
-    start = replay.now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=PERIODS[period] - 1)
-    shifts, rows = replay.store.past_activity(replay.shift, replay.start, start)
-    current = {**replay.shift, "shift_end": replay.now.strftime("%Y-%m-%d %H:%M:%S")}
-    shifts.append({k: current[k] for k in ("shift_id", "shift_start", "shift_end")})
-    rows.extend(replay.completed_rides.values())
-    with replay.store.connect() as db:
-        expenses = {r["day"]: {"fuel": r["fuel"], "other": r["other"]} for r in db.execute(
-            """SELECT day, fuel, other FROM driver_expenses WHERE session_id=? AND dataset=? AND driver_id=?
-               AND day BETWEEN ? AND ?""", (*expense_scope(replay), first_day.isoformat(), today.isoformat()),
-        )}
+def nullable_sum(values):
+    total = 0
+    for value in values:
+        if value is None:
+            return None
+        total += value
+    return total
 
+
+def ratio(amount, units, scale=1):
+    if amount is None or not units:
+        return None
+    return rubles(int((Decimal(amount * scale) / units).to_integral_value(rounding=ROUND_HALF_UP)))
+
+
+def completed_rides(rows, start, now):
     rides, daily = {}, defaultdict(list)
+    first, last = stamp(start), stamp(now)
     for row in rows:
-        if row["done_ts"] < start.strftime("%Y-%m-%d %H:%M:%S"):
+        if not first <= row["done_ts"] <= last or row["bid_price"] is None:
             continue
-        distance = row["trip_distance_m"]
-        if distance is not None and row["pickup_m"] is not None:
-            distance += round(row["pickup_m"] * replay.rules.config["pickup_road_factor"])
-        else:
-            distance = None
         key = (row["shift_id"], row["order_id"])
+        # A completed bid already holds the road distance to pickup.
+        distance = nullable_sum((row["trip_distance_m"], row["pickup_m"]))
         rides.setdefault(key, {"order_id": row["order_id"], "shift_id": row["shift_id"], "at": row["done_ts"],
                                "earnings": row["bid_price"], "distance_m": distance})
     for ride in rides.values():
         daily[ride["at"][:10]].append(ride)
+    return rides, daily
 
+
+def day_totals(entries, recorded, cost_per_km, available):
+    distance = nullable_sum(entry["distance_m"] for entry in entries) if available else None
+    earnings = sum(entry["earnings"] for entry in entries) * 100 if available else None
+    if recorded is not None:
+        cost = sum(value for value in recorded.values() if value is not None)
+        basis = "recorded"
+    elif distance is not None:
+        cost = int((Decimal(distance) * cost_per_km / 10).to_integral_value(rounding=ROUND_HALF_UP))
+        basis = "estimated" if entries else "recorded"
+    else:
+        cost, basis = None, "unknown"
+    return {
+        "earnings": earnings, "cost": cost, "cost_basis": basis, "entered": recorded is not None,
+        "distance_m": distance, "profit": earnings - cost if earnings is not None and cost is not None else None,
+    }
+
+
+def report(replay, period):
+    days = PERIODS[period]
+    today = replay.now.date()
+    first_day = today - timedelta(days=days - 1)
+    start = replay.now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=days - 1)
+    shifts, rows = replay.store.past_activity(replay.shift, replay.start, start)
+    shifts.append({"shift_id": replay.shift["shift_id"], "shift_start": replay.shift["shift_start"],
+                   "shift_end": stamp(replay.now)})
+    rows.extend(replay.completed_rides.values())
+    rides, daily = completed_rides(rows, start, replay.now)
+    scope_key, revision, expenses = expense_report_data(replay, first_day.isoformat())
     available = replay.shift["has_bids"]
-    series = []
-    for offset in range(PERIODS[period]):
+    cost_per_km = Decimal(str(replay.profile.cost_per_km))
+    totals = []
+    for offset in range(days):
         day = (first_day + timedelta(days=offset)).isoformat()
-        entries = daily[day]
-        entered = expenses.get(day)
-        distance = sum(r["distance_m"] or 0 for r in entries)
-        complete_distance = all(r["distance_m"] is not None for r in entries)
-        cost = entered["fuel"] + entered["other"] if entered else (
-            round(distance * replay.profile.cost_per_km / 1000) if complete_distance and available else None
-        )
-        earnings = sum(r["earnings"] for r in entries) if available else None
-        series.append({"day": day, "earnings": earnings, "profit": earnings - cost if cost is not None and earnings is not None else None,
-                       "cost": cost, "entered": entered is not None, "distance_m": distance if complete_distance else None})
+        totals.append({"day": day, **day_totals(daily[day], expenses.get(day), cost_per_km, available)})
 
-    earnings = sum(d["earnings"] for d in series) if available else None
-    cost = sum(d["cost"] for d in series) if all(d["cost"] is not None for d in series) else None
-    distance = (sum(d["distance_m"] for d in series)
-                if available and all(d["distance_m"] is not None for d in series) else None)
+    earnings, cost, profit, distance = (nullable_sum(row[key] for row in totals)
+                                         for key in ("earnings", "cost", "profit", "distance_m"))
     elapsed = range_seconds(shifts, start, replay.now)
-    rate = round(earnings * 3600 / elapsed) if earnings is not None and elapsed >= 900 else None
-    estimated_days = sum(not d["entered"] and bool(daily[d["day"]]) for d in series)
-    best_day = max((day for day in series if daily[day["day"]] and day["profit"] is not None),
+    estimated_days = sum(row["cost_basis"] == "estimated" for row in totals)
+    cost_basis = "unknown" if cost is None else "recorded"
+    if estimated_days and cost is not None:
+        cost_basis = "mixed" if expenses else "estimated"
+
+    best_day = max((day for day in totals if daily[day["day"]] and day["profit"] is not None),
                    key=lambda day: day["profit"], default=None)
+    tip_code = "none"
     tip = "Для анализа нужны подтверждённые поездки."
     if estimated_days:
+        tip_code = "estimated"
         tip = f"Проверьте расходы за дни с поездками. Для {estimated_days} дн. отчёт использует расчёт по километражу."
     elif best_day:
+        tip_code = "best_day"
         display_day = best_day["day"][8:10] + "." + best_day["day"][5:7]
-        tip = (f'{display_day} после введённых расходов осталось {best_day["profit"]} ₽. '
+        best_profit = str(rubles(best_day["profit"])).replace(".", ",")
+        tip = (f'{display_day} после введённых расходов осталось {best_profit} ₽. '
                "Сравните заказы этого дня с остальными по расстоянию до подачи.")
+
+    breakdown, category_days = {}, {}
+    for key in EXPENSE_FIELDS:
+        recorded = [amounts[key] for amounts in expenses.values() if amounts[key] is not None]
+        breakdown[key] = rubles(sum(recorded)) if recorded else None
+        category_days[key] = len(recorded)
+    current_expense = expenses.get(today.isoformat())
+    series = [{**row, **{key: rubles(row[key]) for key in ("earnings", "profit", "cost")}} for row in totals]
     return {"period": period, "demo": replay.shift["demo"], "available": available,
             "dataset": replay.shift["dataset"], "driver_id": replay.shift["driver_id"], "shift_id": replay.shift["shift_id"],
-            "day": today.isoformat(), "earnings": earnings, "profit": earnings - cost if earnings is not None and cost is not None else None,
-            "cost": cost, "distance_m": distance, "elapsed_s": elapsed, "earnings_per_hour": rate,
-            "fuel": sum(d["fuel"] for d in expenses.values()) if expenses else None,
-            "expense_days": len(expenses), "estimated_days": estimated_days,
-            "today_expense": expenses.get(today.isoformat()), "series": series, "rides": len(rides),
+            "day": today.isoformat(), "as_of": stamp(replay.now), "run_id": replay.run_id,
+            "earnings": rubles(earnings), "profit": rubles(profit), "cost": rubles(cost),
+            "distance_m": distance, "elapsed_s": elapsed, "cost_basis": cost_basis,
+            "earnings_per_hour": ratio(earnings, elapsed, 3600) if elapsed >= 900 else None,
+            "profit_per_hour": ratio(profit, elapsed, 3600) if elapsed >= 900 else None,
+            "earnings_per_km": ratio(earnings, distance, 1000), "profit_per_km": ratio(profit, distance, 1000),
+            "average_fare": ratio(earnings, len(rides)), "expenses": breakdown, "expense_category_days": category_days,
+            "fuel": breakdown["fuel"], "expense_days": len(expenses), "estimated_days": estimated_days,
+            "today_expense": {key: rubles(value) for key, value in current_expense.items()} if current_expense else None,
+            "expense_revision": revision, "storage_scope": scope_key, "series": series, "rides": len(rides),
             "orders": sorted(rides.values(), key=lambda r: r["at"], reverse=True)[:50],
             "shifts": sorted(shifts, key=lambda r: r["shift_start"], reverse=True)[:50],
-            "tip": tip}
+            "tip": tip, "tip_code": tip_code, "tip_day": best_day["day"] if tip_code == "best_day" else None,
+            "tip_profit": rubles(best_day["profit"]) if tip_code == "best_day" else None}

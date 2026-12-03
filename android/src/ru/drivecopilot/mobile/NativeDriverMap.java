@@ -41,14 +41,18 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import ru.drivecopilot.mobile.NativeMapNetwork.Point;
 import ru.drivecopilot.mobile.NativeMapNetwork.Road;
+import ru.drivecopilot.mobile.NativeMapNetwork.Router;
+import ru.drivecopilot.mobile.NativeMapNetwork.Tiles;
 
 public final class NativeDriverMap extends FrameLayout {
     private static final Point YAKUTSK = Point.valid(62.027, 129.733);
     private static final Locale RUSSIAN = Locale.forLanguageTag("ru-RU");
+    private final DriverLocale language;
     private final boolean compact;
-    private final int panel, ink, muted, green, paper, chip;
+    private final int panel, ink, muted, green, blue, paper, chip;
     private final MapSurface surface;
     private final TextView modeButton, openButton, locateButton, routeButton, message;
+    private final TextView attribution, fix, tileStatus;
     private final LinearLayout zoomControls, routeControls, credits;
     private List<Zone> zones = Collections.emptyList();
     private final List<Point> nearbyOrders = new ArrayList<>();
@@ -60,28 +64,47 @@ public final class NativeDriverMap extends FrameLayout {
     private Runnable openAction, locateAction;
     private boolean diagram = true, explicitMode, manual, routing;
     private boolean immersive;
+    private final boolean driverChrome;
+    private int driverTopInset, driverBottomInset;
+    private boolean fitDriverStops, hideDriverControls;
+    private int tileStatusLabel;
+    private boolean driving;
     private float demoProgress = -1;
+    private float fromProgress = -1;
+    private long progressTime;
+    private boolean followCar;
     private boolean demoRoute, demoOffline;
     private volatile boolean closed;
     private volatile int routeVersion;
-    private final DriveApi tilesSource;
+    private volatile int tileVersion;
+    private Tiles tilesSource;
+    private Router routeSource;
 
     public NativeDriverMap(Context context, boolean dark, boolean compact, DriveApi tilesSource) {
+        this(context,dark,compact,tilesSource,false);
+    }
+
+    NativeDriverMap(Context context, boolean dark, boolean compact, DriveApi tilesSource,boolean driverChrome) {
         super(context);
+        language = new DriverLocale(context);
         this.compact = compact;
+        this.driverChrome=driverChrome;
         this.tilesSource = tilesSource;
+        if (!driverChrome && tilesSource != null && tilesSource.hasMapKey())
+            routeSource = (from, to) -> NativeMapNetwork.twoGisRoute(tilesSource.routingKey(),from,to);
         panel = dark ? 0xff2f343d : Color.WHITE;
         ink = dark ? 0xffffffff : 0xff1e1e1e;
         muted = dark ? 0xffc5cad3 : 0xff505864;
         green = dark ? 0xff96ea28 : 0xff146414;
+        blue = dark ? 0xff55b7ff : 0xff1c6dba;
         paper = dark ? 0xff454b57 : 0xffedf0f3;
         chip = dark ? 0xff3c4935 : 0xffe7f6d6;
         setBackground(background(paper, 16));
-        setClipToOutline(true);
+        setClipToOutline(!driverChrome);
         surface = new MapSurface(context, dark);
         addView(surface, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        modeButton = control("Схема зон", 12);
+        modeButton = control(msg(R.string.driver_map_area_diagram), 12);
         modeButton.setOnClickListener(v -> {
             if (compact && openAction != null) openAction.run();
             else if (diagram) showRealMap();
@@ -90,9 +113,10 @@ public final class NativeDriverMap extends FrameLayout {
         addView(modeButton, position(Gravity.START | Gravity.TOP, 8, 8, 8, 0));
 
         locateButton = control("⌖", 23);
-        locateButton.setContentDescription("Моё местоположение");
+        locateButton.setContentDescription(msg(R.string.driver_my_location));
         locateButton.setOnClickListener(v -> {
-            if (current != null) setLocation(current.latitude, current.longitude);
+            if (demoRoute && demoProgress >= 0) { followCar = true; surface.invalidate(); }
+            else if (current != null) setLocation(current.latitude, current.longitude);
             else if (locateAction != null) locateAction.run();
         });
         addView(locateButton, position(Gravity.END | Gravity.TOP, 0, 8, 8, 0));
@@ -100,11 +124,11 @@ public final class NativeDriverMap extends FrameLayout {
         zoomControls = new LinearLayout(context);
         zoomControls.setOrientation(LinearLayout.VERTICAL);
         TextView plus = control("+", 24);
-        plus.setContentDescription("Приблизить карту");
+        plus.setContentDescription(msg(R.string.driver_map_zoomin));
         plus.setOnClickListener(v -> surface.zoomBy(1, surface.getWidth() / 2f, surface.getHeight() / 2f));
         zoomControls.addView(plus);
         TextView minus = control("−", 24);
-        minus.setContentDescription("Отдалить карту");
+        minus.setContentDescription(msg(R.string.driver_map_zoomout));
         minus.setOnClickListener(v -> surface.zoomBy(-1, surface.getWidth() / 2f, surface.getHeight() / 2f));
         LinearLayout.LayoutParams spacing = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT,
                 LayoutParams.WRAP_CONTENT);
@@ -114,16 +138,16 @@ public final class NativeDriverMap extends FrameLayout {
 
         routeControls = new LinearLayout(context);
         routeControls.setGravity(Gravity.CENTER);
-        TextView from = control("Отсюда", 13);
-        from.setContentDescription("Поставить начало маршрута в центре карты");
+        TextView from = control(msg(R.string.driver_map_from), 13);
+        from.setContentDescription(msg(R.string.driver_map_start_here));
         from.setOnClickListener(v -> pickPoint(true));
         routeControls.addView(from);
-        TextView to = control("Сюда", 13);
-        to.setContentDescription("Поставить конец маршрута в центре карты");
+        TextView to = control(msg(R.string.driver_map_to), 13);
+        to.setContentDescription(msg(R.string.driver_map_end_here));
         to.setOnClickListener(v -> pickPoint(false));
         addNext(routeControls, to);
-        routeButton = control("Маршрут", 13);
-        routeButton.setContentDescription("Построить маршрут через OSRM");
+        routeButton = control(msg(R.string.driver_map_route), 13);
+        routeButton.setContentDescription(msg(R.string.driver_map_build_route));
         routeButton.setOnClickListener(v -> requestRoute());
         addNext(routeControls, routeButton);
         addView(routeControls, position(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 6, 0, 6, 34));
@@ -136,7 +160,7 @@ public final class NativeDriverMap extends FrameLayout {
         message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         addView(message, position(Gravity.BOTTOM | Gravity.START, 8, 0, 8, compact ? 52 : 90));
 
-        openButton = control("Карта", 13);
+        openButton = control(msg(R.string.driver_map), 13);
         openButton.setOnClickListener(v -> { if (openAction != null) openAction.run(); });
         addView(openButton, position(Gravity.START | Gravity.BOTTOM, 8, 0, 0, 8));
 
@@ -144,21 +168,78 @@ public final class NativeDriverMap extends FrameLayout {
         credits.setGravity(Gravity.CENTER_VERTICAL);
         credits.setPadding(dp(5), 0, dp(5), 0);
         credits.setBackground(background(panel, 7));
-        TextView attribution = label(tilesSource == null ? "© OpenStreetMap" : "© 2ГИС", 11);
-        if (tilesSource == null) {
-            attribution.setContentDescription("Авторы и лицензия OpenStreetMap");
-            attribution.setOnClickListener(v -> openLink("https://www.openstreetmap.org/copyright"));
-        }
+        attribution = label("", 11);
         credits.addView(attribution, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(30)));
-        if (!compact && tilesSource == null) {
-            TextView fix = label("Исправить карту", 11);
+        fix = compact ? null : label(msg(R.string.driver_map_fix), 11);
+        if (fix != null) {
             fix.setOnClickListener(v -> openLink("https://www.openstreetmap.org/fixthemap"));
             addNext(credits, fix, dp(30));
         }
+        tileStatus=label("",11);
+        tileStatus.setMaxWidth(dp(152));
+        tileStatus.setSingleLine();
+        tileStatus.setEllipsize(TextUtils.TruncateAt.END);
+        tileStatus.setVisibility(GONE);
+        tileStatus.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        addNext(credits,tileStatus,dp(30));
         addView(credits, position(Gravity.END | Gravity.BOTTOM, 0, 0, 4, 3));
+        updateAttribution();
+        if(driverChrome)placeDriverControls();
         updateControls();
     }
 
+    private String msg(int id, Object... args) { return language.get(id, args); }
+
+    void setProviders(Tiles tiles, Router router) {
+        if (tilesSource != tiles) {
+            tilesSource = tiles;
+            tileVersion++;
+            surface.resetTiles();
+            updateAttribution();
+        }
+        if (routeSource != router) {
+            routeSource = router;
+            clearRoute();
+        }
+        updateControls();
+        surface.invalidate();
+    }
+
+    private void updateAttribution() {
+        boolean osm = tilesSource == null;
+        attribution.setText(osm ? "© OpenStreetMap" : "© 2ГИС");
+        attribution.setContentDescription(osm ? msg(R.string.driver_map_attribution) : null);
+        attribution.setOnClickListener(osm ? v -> openLink("https://www.openstreetmap.org/copyright") : null);
+        attribution.setClickable(osm && !driving);
+        if (fix != null) {
+            fix.setVisibility(osm && !immersive ? VISIBLE : GONE);
+            fix.setClickable(!driving);
+        }
+    }
+
+    private void updateTileStatus(int label) {
+        if(tileStatusLabel==label)return;
+        tileStatusLabel=label;
+        // Tile availability is drawn by the map, so update the annotation after this frame.
+        post(()->{
+            if(tileStatusLabel!=label || closed)return;
+            tileStatus.setText(label==0?"":msg(label));
+            tileStatus.setVisibility(label==0?GONE:VISIBLE);
+        });
+    }
+
+    void driving(boolean restricted) {
+        driving = restricted;
+        updateAttribution();
+        updateControls();
+    }
+
+    private Runnable exploreAction;
+    void setExploreAction(Runnable action){ exploreAction=action; }
+    private void exploring(){
+        fitDriverStops=false;
+        if(exploreAction!=null) exploreAction.run();
+    }
     public void setOpenAction(Runnable action) {
         openAction = action;
         updateControls();
@@ -169,16 +250,75 @@ public final class NativeDriverMap extends FrameLayout {
         updateControls();
     }
 
+    private void placeDriverControls() {
+        zoomControls.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams minus=(LinearLayout.LayoutParams)zoomControls.getChildAt(1).getLayoutParams();
+        minus.topMargin=0;
+        minus.setMarginStart(dp(6));
+        zoomControls.getChildAt(1).setLayoutParams(minus);
+        setDriverHeaderInset(0);
+    }
+
+    void setDriverHeaderInset(int top) {
+        driverTopInset=dp(top);
+        zoomControls.setLayoutParams(position(Gravity.END|Gravity.TOP,0,top+8,62,0));
+        locateButton.setLayoutParams(position(Gravity.END|Gravity.TOP,0,top+8,8,0));
+        fitOrderMarkers();
+    }
+
+    void setDriverBottomInset(int inset) {
+        if(driverBottomInset==inset)return;
+        driverBottomInset=inset;
+        LayoutParams size=(LayoutParams)credits.getLayoutParams();
+        size.bottomMargin=dp(4)+inset;
+        credits.setLayoutParams(size);
+        fitOrderMarkers();
+    }
+
+    void showDriverControls(boolean show) {
+        if (hideDriverControls==!show) return;
+        hideDriverControls=!show;
+        updateControls();
+        fitOrderMarkers();
+    }
+
+    void setDriverStops(double fromLat,double fromLon,double toLat,double toLon) {
+        Point start=Point.valid(fromLat,fromLon), end=Point.valid(toLat,toLon);
+        if(Point.same(start,pickup) && Point.same(end,destination))return;
+        pickup=start;
+        destination=end;
+        fitDriverStops=start!=null || end!=null;
+        fitOrderMarkers();
+        surface.invalidate();
+    }
+
+    private void fitOrderMarkers() {
+        if(!fitDriverStops)return;
+        Point a=pickup!=null?pickup:destination;
+        Point b=destination!=null?destination:a;
+        surface.fit(a,b,Collections.emptyList());
+    }
+
+    @Override protected void onSizeChanged(int width,int height,int oldWidth,int oldHeight) {
+        super.onSizeChanged(width,height,oldWidth,oldHeight);
+        if(driverChrome && (height<dp(154))!=(oldHeight<dp(154)))updateControls();
+    }
+
     void setImmersive(boolean fullScreen) {
         immersive = fullScreen;
         credits.setLayoutParams(fullScreen
-                ? position(Gravity.START | Gravity.TOP, 14, 62, 0, 0)
+                ? position(Gravity.START | Gravity.BOTTOM, 8, 0, 8, 4)
                 : position(Gravity.END | Gravity.BOTTOM, 0, 0, 4, 3));
+        updateAttribution();
         updateControls();
     }
 
     public boolean isZoneDiagram() { return diagram; }
     boolean uses2Gis() { return tilesSource != null; }
+
+    private static Road fetchRoad(Router provider, Point from, Point to) throws IOException, JSONException {
+        return provider == null ? NativeMapNetwork.route(from, to) : provider.route(from, to);
+    }
 
     void showDemoRoute(boolean connected) {
         demoRoute = true;
@@ -186,17 +326,33 @@ public final class NativeDriverMap extends FrameLayout {
         setImmersive(true);
         showRealMap();
         if (connected && pickup != null && destination != null) requestRoute();
-        else showMessage("Демо · схема маршрута");
+        else showMessage(msg(R.string.driver_map_demo_diagram));
     }
 
     void setDemoProgress(float progress) {
-        demoProgress = Math.max(0, Math.min(1, progress));
+        float target = Math.max(0, Math.min(1, progress));
+        if (target == demoProgress) return;
+        long now = SystemClock.elapsedRealtime();
+        fromProgress = demoProgress < 0 || target < demoProgress || target-demoProgress > .2f
+                ? target : displayedProgress(now);
+        demoProgress = target;
+        progressTime = now;
         surface.invalidate();
     }
 
+    private float displayedProgress(long now) {
+        return fromProgress < 0 ? demoProgress : fromProgress + (demoProgress-fromProgress)
+                * Math.min(1f, (now-progressTime)/500f);
+    }
+
     void fitDemoRoute() {
-        if (pickup != null && destination != null)
-            surface.fit(pickup, destination, road == null ? Collections.emptyList() : road.points);
+        followCar = false;
+        fitVisibleRoute();
+    }
+
+    private void fitVisibleRoute() {
+        if (pickup == null || destination == null) return;
+        surface.fit(pickup, destination, road == null ? Collections.emptyList() : road.points);
     }
 
     public void showRealMap() {
@@ -294,32 +450,33 @@ public final class NativeDriverMap extends FrameLayout {
     }
 
     private void updateControls() {
-        modeButton.setText(diagram ? "Схема зон" : "Геокарта");
-        boolean switchVisible = !immersive && (!compact || openAction == null);
+        modeButton.setText(diagram ? msg(R.string.driver_map_area_diagram) : msg(R.string.driver_map_geo));
+        boolean switchVisible = !driving && !immersive && (!compact || openAction == null);
         modeButton.setVisibility(switchVisible ? VISIBLE : GONE);
         modeButton.setClickable(switchVisible);
         modeButton.setFocusable(switchVisible);
         modeButton.setContentDescription(switchVisible
-                ? diagram ? "Схема зон. Переключить на геокарту" : "Геокарта. Переключить на схему зон"
+                ? diagram ? msg(R.string.driver_map_switch_geo) : msg(R.string.driver_map_switch_diagram)
                 : null);
-        locateButton.setVisibility(!immersive && locateAction != null && (!compact || !diagram) ? VISIBLE : GONE);
-        openButton.setVisibility(compact && openAction != null ? VISIBLE : GONE);
-        boolean tools = !compact && !diagram;
-        zoomControls.setVisibility(tools ? VISIBLE : GONE);
-        routeControls.setVisibility(tools && !demoRoute ? VISIBLE : GONE);
+        locateButton.setVisibility(!driving && !hideDriverControls && locateAction != null && (!compact || !diagram) ? VISIBLE : GONE);
+        openButton.setVisibility(!driving && compact && openAction != null ? VISIBLE : GONE);
+        boolean tools = !driving && !compact && !diagram;
+        zoomControls.setVisibility(tools && !hideDriverControls && (!driverChrome || getHeight()>=dp(154)) ? VISIBLE : GONE);
+        routeControls.setVisibility(tools && !driverChrome && !immersive && !demoRoute ? VISIBLE : GONE);
         credits.setVisibility(diagram || demoOffline ? GONE : VISIBLE);
-        routeButton.setText(routing ? "Строим…" : "Маршрут");
+        routeButton.setText(routing ? msg(R.string.driver_map_building) : msg(R.string.driver_map_route));
         routeButton.setEnabled(!routing && start() != null && end() != null);
         routeButton.setAlpha(routeButton.isEnabled() ? 1f : .62f);
-        message.setVisibility(!diagram && message.length() > 0 ? VISIBLE : GONE);
-        String description = tilesSource == null ? "Карта OpenStreetMap" : "Карта 2ГИС";
-        if (demoOffline) description = "Схема демо-маршрута без сети";
+        message.setVisibility(!diagram && message.length()>0 && (exploreAction==null || !demoRoute) ? VISIBLE : GONE);
+        String description = tilesSource == null ? msg(R.string.driver_map_openstreetmap) : msg(R.string.driver_map_2gis);
+        if (demoOffline) description = msg(R.string.driver_map_demo_offline);
         if (diagram) {
-            StringBuilder summary = new StringBuilder("Схема зон спроса");
+            StringBuilder summary = new StringBuilder(msg(R.string.driver_map_demand_diagram));
             int count = 0;
             for (Zone zone : zones) {
                 if (zone.orders < 0) continue;
-                summary.append(". Зона ").append(zone.name).append(", число заказов ").append(zone.orders);
+                summary.append(". ").append(msg(R.string.driver_map_demand_zone, zone.name)).append(", ")
+                    .append(msg(R.string.driver_map_demand_order_count, zone.orders));
                 if (++count == 3) break;
             }
             description = summary.toString();
@@ -343,8 +500,8 @@ public final class NativeDriverMap extends FrameLayout {
         if (startPoint) manualStart = surface.centerPoint();
         else manualEnd = surface.centerPoint();
         clearRoute();
-        if (start() == null || end() == null) showMessage(startPoint ? "Выберите конец маршрута" : "Выберите начало маршрута");
-        else showMessage("Две точки передадим в OSRM при построении");
+        if (start() == null || end() == null) showMessage(startPoint ? msg(R.string.driver_map_choose_destination) : msg(R.string.driver_map_choose_start));
+        else showMessage(msg(R.string.driver_map_selected_both));
         surface.invalidate();
     }
 
@@ -356,32 +513,40 @@ public final class NativeDriverMap extends FrameLayout {
     }
 
     private void requestRoute() {
+        if(driverChrome)return;
         Point from = start(), to = end();
         if (from == null || to == null || routing || closed) return;
         if (Point.same(from, to)) {
-            showMessage("Выберите разные точки маршрута");
+            showMessage(demoRoute ? msg(R.string.driver_you_here) : msg(R.string.driver_map_choose_different));
             return;
         }
         routing = true;
         int version = ++routeVersion;
+        Router provider=routeSource;
         updateControls();
         NativeMapNetwork.ROUTE_WORKER.execute(() -> {
             if (closed || version != routeVersion) return;
             Road result = null;
-            try { result = NativeMapNetwork.route(from, to); }
-            catch (IOException | JSONException ignored) { }
+            try { result = fetchRoad(provider,from,to); }
+            catch (IOException | JSONException error) {
+                String kind = error.getClass().getSimpleName();
+                if (error.getMessage() != null && error.getMessage().matches("HTTP [0-9]{3}")) kind = error.getMessage();
+                android.util.Log.i("DriverMap","Route unavailable: " + kind);
+            }
             Road completed = result;
             post(() -> {
                 if (closed || version != routeVersion) return;
                 routing = false;
                 road = completed;
                 if (road == null) {
-                    showMessage("Маршрут недоступен. Проверьте связь и точки.");
+                    showMessage(msg(R.string.driver_map_route_unavailable));
                 } else {
                     String distance = road.distance < 1000 ? Math.round(road.distance) + " м"
                             : String.format(RUSSIAN, "%.1f км", road.distance / 1000);
-                    showMessage(distance + " · " + Math.max(1, Math.round(road.duration / 60)) + " мин · OSRM");
-                    surface.fit(from, to, road.points);
+                    showMessage(msg(R.string.driver_distance_time, distance, Math.max(1, Math.round(road.duration / 60))));
+                    if (demoRoute) {
+                        if (followCar) fitVisibleRoute();
+                    } else surface.fit(from, to, road.points);
                 }
                 surface.invalidate();
             });
@@ -473,22 +638,35 @@ public final class NativeDriverMap extends FrameLayout {
         private double x = mercatorX(YAKUTSK), y = mercatorY(YAKUTSK), zoom = 13;
         private Point fitStart, fitEnd;
         private boolean multitouch;
+        private double bearing, lastAngle;
 
         MapSurface(Context context, boolean dark) {
             super(context);
             appContext = context.getApplicationContext();
             setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
             ColorMatrix colors = new ColorMatrix();
-            colors.setSaturation(dark ? .4f : .65f);
-            if (dark) colors.postConcat(new ColorMatrix(new float[]{
-                    -.38f, 0, 0, 0, 123, 0, -.38f, 0, 0, 129, 0, 0, -.38f, 0, 143, 0, 0, 0, 1, 0}));
+            if(dark && driverChrome) {
+                // Equivalent to the web map's desaturation, inversion and contrast.
+                colors.set(new float[]{
+                    .05318f,-.73816f,-.09822f,0,215.016f,
+                    -.22840f,-.48551f,-.06929f,0,215.016f,
+                    -.20618f,-.77232f,.19530f,0,215.016f,
+                    0,0,0,1,0
+                });
+            } else {
+                colors.setSaturation(dark ? .4f : .65f);
+                if(dark)colors.postConcat(new ColorMatrix(new float[]{
+                    -.38f,0,0,0,123,0,-.38f,0,0,129,0,0,-.38f,0,143,0,0,0,1,0}));
+            }
             tileColors = new ColorMatrixColorFilter(colors);
             gestures = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
                 @Override public boolean onDown(MotionEvent event) { return true; }
                 @Override public boolean onScroll(MotionEvent first, MotionEvent last, float dx, float dy) {
                     if (multitouch) return false;
-                    x = wrap(x + dx / world());
-                    y = clamp(y + dy / world(), 0, 1);
+                    exploring();
+                    followCar = false;
+                    x = wrap(x + (dx*Math.cos(bearing) + dy*Math.sin(bearing)) / world());
+                    y = clamp(y + (dy*Math.cos(bearing) - dx*Math.sin(bearing)) / world(), 0, 1);
                     invalidate();
                     return true;
                 }
@@ -506,12 +684,21 @@ public final class NativeDriverMap extends FrameLayout {
         }
 
         @Override public boolean onTouchEvent(MotionEvent event) {
-            if (diagram || compact || closed) return false;
+            if (diagram || compact || closed || driving) return false;
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
                 multitouch = false;
                 getParent().requestDisallowInterceptTouchEvent(true);
             }
-            if (event.getPointerCount() > 1) multitouch = true;
+            if (event.getPointerCount() == 2) {
+                exploring();
+                multitouch = true;
+                double angle = Math.atan2(event.getY(1)-event.getY(0), event.getX(1)-event.getX(0));
+                if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                    bearing = Math.IEEEremainder(bearing + angle-lastAngle, 2*Math.PI);
+                    invalidate();
+                }
+                lastAngle = angle;
+            }
             scaleDetector.onTouchEvent(event);
             gestures.onTouchEvent(event);
             if (event.getActionMasked() == MotionEvent.ACTION_UP || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
@@ -526,7 +713,8 @@ public final class NativeDriverMap extends FrameLayout {
         }
 
         @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
-            if (fitStart != null && fitEnd != null && oldw == 0) fit(fitStart, fitEnd, Collections.emptyList());
+            if (driverChrome && fitDriverStops && w>0 && h>0) fitOrderMarkers();
+            else if (fitStart != null && fitEnd != null && oldw == 0) fit(fitStart, fitEnd, Collections.emptyList());
         }
 
         void centerOn(Point point, double level) {
@@ -534,6 +722,7 @@ public final class NativeDriverMap extends FrameLayout {
             x = mercatorX(point);
             y = mercatorY(point);
             zoom = level;
+            if(driverChrome)y+=(driverBottomInset-driverTopInset)/(2*world());
             invalidate();
         }
 
@@ -561,18 +750,23 @@ public final class NativeDriverMap extends FrameLayout {
             x = wrap((maxX + minX) / 2);
             y = (maxY + minY) / 2;
             double width = Math.max(dp(64), getWidth() - dp(100));
-            double height = Math.max(dp(64), getHeight() - dp(compact ? 94 : 170));
+            int visibleTop=driverTopInset+(hideDriverControls || driving ? 0 : dp(34));
+            double height = Math.max(dp(46), getHeight() - (driverChrome
+                ? visibleTop+driverBottomInset+dp(74) : dp(compact ? 94 : 170)));
             zoom = clamp(log2(Math.min(width / Math.max(maxX - minX, 1e-9),
                     height / Math.max(maxY - minY, 1e-9)) / dp(256)), 3, 16);
+            if(driverChrome)y+=(driverBottomInset-visibleTop)/(2*world());
             invalidate();
         }
 
         void zoomBy(double delta, float anchorX, float anchorY) {
+            exploring();
             double scale = world();
             zoom = clamp(zoom + delta, 3, 19);
             double adjustment = 1 / scale - 1 / world();
-            x = wrap(x + (anchorX - getWidth() / 2d) * adjustment);
-            y = clamp(y + (anchorY - getHeight() / 2d) * adjustment, 0, 1);
+            double dx = anchorX-getWidth()/2d, dy = anchorY-getHeight()/2d;
+            x = wrap(x + (dx*Math.cos(bearing) + dy*Math.sin(bearing))*adjustment);
+            y = clamp(y + (dy*Math.cos(bearing) - dx*Math.sin(bearing))*adjustment, 0, 1);
             invalidate();
         }
 
@@ -582,9 +776,22 @@ public final class NativeDriverMap extends FrameLayout {
             if (closed) return;
             if (diagram) drawDiagram(canvas);
             else {
+                long now = SystemClock.elapsedRealtime();
+                if (followCar && pickup != null && destination != null && demoProgress >= 0) {
+                    double index = road == null ? displayedProgress(now) : road.pointIndex(displayedProgress(now));
+                    Point a = road == null ? pickup : road.points.get((int)Math.floor(index));
+                    Point b = road == null ? destination : road.points.get((int)Math.ceil(index));
+                    double part = road == null ? index : index-Math.floor(index);
+                    x = mercatorX(a) + part*deltaX(mercatorX(b), mercatorX(a));
+                    y = mercatorY(a) + part*(mercatorY(b)-mercatorY(a));
+                }
+                canvas.save();
+                canvas.rotate((float)Math.toDegrees(bearing), getWidth()/2f, getHeight()/2f);
                 if (demoOffline) drawDemoGrid(canvas);
                 else drawTiles(canvas);
                 drawMapData(canvas);
+                canvas.restore();
+                if (fromProgress >= 0 && now-progressTime < 500) postInvalidateOnAnimation();
             }
         }
 
@@ -607,7 +814,7 @@ public final class NativeDriverMap extends FrameLayout {
                 includeZone(ordered, zone.name);
             }
             if (ordered.isEmpty()) {
-                text(canvas, "Пока нет данных по зонам", getWidth() / 2f, getHeight() / 2f, 14, muted, true);
+                text(canvas, msg(R.string.driver_map_no_zone_data), getWidth() / 2f, getHeight() / 2f, 14, muted, true);
                 return;
             }
 
@@ -635,11 +842,12 @@ public final class NativeDriverMap extends FrameLayout {
                 paint.setColor(Color.argb(zone.orders < 0 ? 0 : 20 + 56 * zone.orders / max,
                         Color.red(green), Color.green(green), Color.blue(green)));
                 canvas.drawPath(path, paint);
-                text(canvas, "Зона " + zone.name, cx, cy - (zone.orders >= 0 ? dp(5) : -dp(5)), 12, ink, true);
+                text(canvas, msg(R.string.driver_map_demand_zone, zone.name), cx,
+                    cy - (zone.orders >= 0 ? dp(5) : -dp(5)), 12, ink, true);
                 if (zone.orders >= 0) text(canvas, String.valueOf(zone.orders), cx, cy + dp(13), 13, green, true);
             }
             if (!compact) {
-                text(canvas, "Заказы за последний интервал", getWidth() / 2f, getHeight() - dp(20), 12, muted, true);
+                text(canvas, msg(R.string.driver_map_latest_orders), getWidth() / 2f, getHeight() - dp(20), 12, muted, true);
             }
         }
 
@@ -661,9 +869,11 @@ public final class NativeDriverMap extends FrameLayout {
             final double size = world();
             final double tileSize = size / columns;
             final double left = x * size - getWidth() / 2d, top = y * size - getHeight() / 2d;
-            final int firstX = (int) Math.floor(left / tileSize), lastX = (int) Math.ceil((left + getWidth()) / tileSize);
-            final int firstY = Math.max(0, (int) Math.floor(top / tileSize));
-            final int lastY = Math.min(columns, (int) Math.ceil((top + getHeight()) / tileSize));
+            double c = Math.abs(Math.cos(bearing)), s = Math.abs(Math.sin(bearing));
+            double halfW = (getWidth()*c + getHeight()*s)/2, halfH = (getWidth()*s + getHeight()*c)/2;
+            final int firstX = (int)Math.floor((x*size-halfW)/tileSize), lastX = (int)Math.ceil((x*size+halfW)/tileSize);
+            final int firstY = Math.max(0, (int)Math.floor((y*size-halfH)/tileSize));
+            final int lastY = Math.min(columns, (int)Math.ceil((y*size+halfH)/tileSize));
             Set<String> currentTiles = new HashSet<>();
             List<String> missing = new ArrayList<>();
             boolean usableTile = false;
@@ -693,21 +903,23 @@ public final class NativeDriverMap extends FrameLayout {
             paint.setColorFilter(null);
             visible = currentTiles;
             for (String key : missing) requestTile(key);
-            if (!usableTile) text(canvas, waiting ? "Загружаем карту…" : "Подложка карты недоступна",
-                    getWidth() / 2f, getHeight() / 2f - dp(16), 13, muted, true);
+            updateTileStatus(usableTile ? 0 : waiting ? R.string.driver_map_loading : R.string.driver_map_tiles_unavailable);
         }
 
         private void requestTile(String key) {
             if (!pending.add(key)) return;
+            Tiles provider=tilesSource;
+            int version=tileVersion;
             try {
                 NativeMapNetwork.TILE_WORKERS.execute(() -> {
                     boolean unavailable = false;
-                    if (!closed && visible.contains(key)) {
-                        try { NativeMapNetwork.loadTile(appContext, tilesSource, key); }
+                    if (!closed && version==tileVersion && visible.contains(key)) {
+                        try { NativeMapNetwork.loadTile(appContext, provider, key); }
                         catch (IOException problem) { unavailable = true; }
                     }
                     final boolean blocked = unavailable;
                     post(() -> {
+                        if(version!=tileVersion)return;
                         pending.remove(key);
                         if (blocked) {
                             failed.put(key, SystemClock.elapsedRealtime() + 30_000);
@@ -722,7 +934,19 @@ public final class NativeDriverMap extends FrameLayout {
             }
         }
 
+        private void resetTiles() {
+            pending.clear();
+            failed.clear();
+            visible=Collections.emptySet();
+        }
+
         private void drawMapData(Canvas canvas) {
+            if(driverChrome){
+                marker(canvas,current,blue,msg(R.string.driver_you));
+                marker(canvas,pickup,blue,msg(R.string.driver_pickup));
+                marker(canvas,destination,green,msg(R.string.driver_destination));
+                return;
+            }
             if (!compact) {
                 int max = 1;
                 for (Zone zone : zones) if (zone.center != null) max = Math.max(max, zone.orders);
@@ -740,21 +964,16 @@ public final class NativeDriverMap extends FrameLayout {
                 paint.setColor(ink);
                 canvas.drawCircle(screenX(order), screenY(order), dp(3), paint);
             }
-            marker(canvas, prospectPoint, 0xff96ea28, "Спрос");
-            if (road != null) drawRoad(canvas);
-            else if (demoProgress >= 0 && pickup != null && destination != null) {
-                paint.setColor(green);
-                paint.setStrokeWidth(dp(3));
-                paint.setPathEffect(new android.graphics.DashPathEffect(new float[]{dp(6), dp(6)}, 0));
-                canvas.drawLine(screenX(pickup), screenY(pickup), screenX(destination), screenY(destination), paint);
-                paint.setPathEffect(null);
-            }
-            marker(canvas, start(), green, "Подача");
-            marker(canvas, end(), ink, "Назначение");
-            marker(canvas, current, 0xff2464b6, "Вы");
+            marker(canvas, prospectPoint, 0xff96ea28, msg(R.string.driver_map_demand));
+            if (road != null || demoProgress >= 0)
+                drawLeg(canvas,road,start(),end(),green);
+            marker(canvas,start(),blue,msg(R.string.driver_pickup));
+            marker(canvas,end(),green,msg(R.string.driver_destination));
+            if (demoProgress < 0) marker(canvas,current,blue,msg(R.string.driver_you));
             if (demoProgress >= 0 && pickup != null && destination != null) {
                 List<Point> points = road == null ? java.util.Arrays.asList(pickup, destination) : road.points;
-                double index = (points.size() - 1) * demoProgress;
+                double progress = displayedProgress(SystemClock.elapsedRealtime());
+                double index = road == null ? progress : road.pointIndex(progress);
                 Point from = points.get((int) Math.floor(index)), to = points.get((int) Math.ceil(index));
                 double part = index - Math.floor(index);
                 Point point = Point.valid(from.latitude + part * (to.latitude - from.latitude),
@@ -790,13 +1009,20 @@ public final class NativeDriverMap extends FrameLayout {
             canvas.restore();
         }
 
-        private void drawRoad(Canvas canvas) {
+        private void drawLeg(Canvas canvas, Road leg, Point from, Point to, int color) {
+            if (from==null || to==null || Point.same(from,to)) return;
             path.reset();
-            boolean first = true;
-            for (Point point : road.points) {
-                if (first) path.moveTo(screenX(point), screenY(point));
-                else path.lineTo(screenX(point), screenY(point));
-                first = false;
+            if (leg==null) {
+                path.moveTo(screenX(from),screenY(from));
+                path.lineTo(screenX(to),screenY(to));
+                paint.setPathEffect(new android.graphics.DashPathEffect(new float[]{dp(6),dp(6)},0));
+            } else {
+                boolean first = true;
+                for (Point point : leg.points) {
+                    if (first) path.moveTo(screenX(point), screenY(point));
+                    else path.lineTo(screenX(point), screenY(point));
+                    first = false;
+                }
             }
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeCap(Paint.Cap.ROUND);
@@ -804,9 +1030,10 @@ public final class NativeDriverMap extends FrameLayout {
             paint.setColor(panel);
             paint.setStrokeWidth(dp(7));
             canvas.drawPath(path, paint);
-            paint.setColor(green);
-            paint.setStrokeWidth(dp(4));
+            paint.setColor(color);
+            paint.setStrokeWidth(dp(leg==null?3:4));
             canvas.drawPath(path, paint);
+            paint.setPathEffect(null);
             paint.setStyle(Paint.Style.FILL);
         }
 
@@ -819,10 +1046,17 @@ public final class NativeDriverMap extends FrameLayout {
             paint.setColor(color);
             canvas.drawCircle(px, py, dp(6), paint);
             if (!compact && getWidth() >= dp(220)) {
-                float labelX = clampFloat(px, dp(49), getWidth() - dp(49));
                 float labelY = py < dp(45) ? py + dp(34) : py - dp(15);
+                paint.setTypeface(mapText);
                 paint.setTextSize(dp(11));
                 float half = paint.measureText(caption) / 2 + dp(7);
+                float margin=Math.min(half+dp(3),getWidth()/2f);
+                float labelX=clampFloat(px,margin,getWidth()-margin);
+                if(driverChrome && !hideDriverControls && !driving
+                        && labelY+dp(5)>driverTopInset+dp(8) && labelY-dp(14)<driverTopInset+dp(56)) {
+                    float buttonEdge=zoomControls.getLeft()-dp(4);
+                    if(buttonEdge-half>=margin)labelX=Math.min(labelX,buttonEdge-half);
+                }
                 rect.set(labelX - half, labelY - dp(14), labelX + half, labelY + dp(5));
                 paint.setColor(panel);
                 canvas.drawRoundRect(rect, dp(5), dp(5), paint);

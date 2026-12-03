@@ -34,7 +34,7 @@ class DeviceReplay:
         self.lock = RLock()
         self.selection = Path(files) / "selection.json"
         self.store = Store(Path(files) / "shift.sqlite")
-        self.store.import_data(ROOT / "data" / "demo", "Демонстрационная смена", demo=True)
+        self.store.import_data(ROOT / "data" / "demo", "Учебная смена", demo=True)
         self.rules = Rules()
         self.gigachat = asyncio.Runner()
         self.relay = None
@@ -128,7 +128,7 @@ class DeviceReplay:
                     return json.dumps(scene.command(text, intent, answer or problem,
                                                     data.get('order_id'), cost), ensure_ascii=False)
                 elif action != 'state':
-                    raise SceneError('Неизвестное действие демосцены.')
+                    raise SceneError('Неизвестное действие тренировки.')
             except SceneError as error:
                 return json.dumps({'error': str(error)}, ensure_ascii=False)
             return json.dumps(scene.project(cost), ensure_ascii=False)

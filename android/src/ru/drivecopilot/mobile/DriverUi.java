@@ -4,6 +4,7 @@ import android.animation.ObjectAnimator;
 import android.animation.StateListAnimator;
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -12,8 +13,10 @@ import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowInsets;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.LinearLayout;
 import android.widget.ImageView;
@@ -24,20 +27,42 @@ final class DriverUi {
     static final int WRAP = LinearLayout.LayoutParams.WRAP_CONTENT;
     private final Context context;
     private final Typeface regular, medium, display;
+    final DriverLocale language;
     final int background, surface, raised, text, muted, border, accent, accentText, accentInk, soft, danger;
 
     DriverUi(Context context, boolean dark) {
+        this(context, dark, false);
+    }
+
+    static String theme(SharedPreferences preferences) {
+        return preferences.getString("theme", preferences.getBoolean("dark", true) ? "dark" : "light");
+    }
+
+    static WindowInsets applySafeInsets(View view, WindowInsets insets) {
+        if (Build.VERSION.SDK_INT >= 35) {
+            android.graphics.Insets safe=insets.getInsets(
+                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+            view.setPadding(safe.left,safe.top,safe.right,safe.bottom);
+        } else {
+            view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),
+                insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
+        }
+        return insets;
+    }
+
+    DriverUi(Context context, boolean dark, boolean night) {
         this.context = context;
-        background = dark ? 0xff373c46 : 0xfff4f5f7;
-        surface = dark ? 0xff2f343d : Color.WHITE;
-        raised = dark ? 0xff454b57 : 0xffedf0f3;
-        text = dark ? 0xffffffff : 0xff1e1e1e;
-        muted = dark ? 0xffc5cad3 : 0xff505864;
-        border = dark ? 0xff545c6a : 0xffd2d8df;
-        accent = 0xff96ea28;
+        language = new DriverLocale(context);
+        background = night ? 0xff191e24 : dark ? 0xff373c46 : 0xfff4f5f7;
+        surface = night ? 0xff222830 : dark ? 0xff2f343d : Color.WHITE;
+        raised = night ? 0xff303840 : dark ? 0xff454b57 : 0xffedf0f3;
+        text = night ? 0xffe6ecef : dark ? Color.WHITE : 0xff1e1e1e;
+        muted = night ? 0xffb3bec6 : dark ? 0xffc5cad3 : 0xff505864;
+        border = night ? 0xff404a54 : dark ? 0xff545c6a : 0xffd2d8df;
+        accent = night ? 0xffa5d965 : 0xff96ea28;
         accentText = 0xff1e1e1e;
-        accentInk = dark ? 0xff96ea28 : 0xff146414;
-        soft = dark ? 0xff3c4935 : 0xffe7f6d6;
+        accentInk = dark ? accent : 0xff146414;
+        soft = night ? 0xff354330 : dark ? 0xff3c4935 : 0xffe7f6d6;
         danger = dark ? 0xffffc0af : 0xff8f2b17;
         regular = onest(450);
         medium = onest(570);
@@ -51,6 +76,55 @@ final class DriverUi {
     }
 
     Typeface regularFont() { return regular; }
+    String msg(int id, Object... args) { return language.get(id, args); }
+
+    void styleInput(android.widget.EditText field) {
+        language.configure(field);
+        field.setTextSize(17);
+        field.setTypeface(regular);
+        field.setTextColor(text);
+        field.setHintTextColor(muted);
+        field.setMinHeight(dp(52));
+        field.setPadding(dp(14),dp(10),dp(14),dp(10));
+        android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
+        GradientDrawable focused = shape(surface,10,false);
+        focused.setStroke(dp(2), accentInk);
+        states.addState(new int[]{android.R.attr.state_focused},focused);
+        states.addState(new int[0],shape(raised,10,true));
+        field.setBackground(states);
+    }
+
+    /** An in-app alternative when the active Android keyboard lacks the Sakha letters. */
+    View addSakhaKeys(LinearLayout parent, android.widget.EditText field) {
+        if (!language.isSakha()) return null;
+        final String[] lower = {"ҕ", "ҥ", "ө", "һ", "ү"};
+        LinearLayout keys = row();
+        TextView[] letters = new TextView[lower.length];
+        boolean[] upper = {false};
+        for (int i = 0; i < lower.length; i++) {
+            final int index = i;
+            TextView key = button(lower[i], false, () -> {
+                int begin = Math.max(0, Math.min(field.getSelectionStart(), field.getSelectionEnd()));
+                int end = Math.max(0, Math.max(field.getSelectionStart(), field.getSelectionEnd()));
+                String letter = upper[0] ? lower[index].toUpperCase(java.util.Locale.ROOT) : lower[index];
+                field.getText().replace(begin, end, letter);
+                field.requestFocus();
+            });
+            key.setPadding(0, dp(4), 0, dp(4));
+            keys.addView(key, new LinearLayout.LayoutParams(0, -2, 1));
+            letters[i] = key;
+        }
+        TextView shift = button("⇧", false, () -> {
+            upper[0] = !upper[0];
+            for (int i = 0; i < letters.length; i++)
+                letters[i].setText(upper[0] ? lower[i].toUpperCase(java.util.Locale.ROOT) : lower[i]);
+        });
+        shift.setContentDescription(msg(R.string.driver_keyboard_case));
+        shift.setPadding(0, dp(4), 0, dp(4));
+        keys.addView(shift, new LinearLayout.LayoutParams(0, -2, 1));
+        add(parent, keys, 4);
+        return keys;
+    }
 
     int dp(float value) { return Math.round(value * context.getResources().getDisplayMetrics().density); }
 
@@ -69,6 +143,7 @@ final class DriverUi {
     TextView text(String value, float size, int color, boolean bold) {
         TextView view = new TextView(context);
         view.setText(value);
+        view.setTextLocale(language.locale);
         view.setTextColor(color);
         view.setTextSize(size);
         view.setIncludeFontPadding(false);
@@ -136,6 +211,54 @@ final class DriverUi {
         wrap.addView(icon(symbol, text), new LinearLayout.LayoutParams(dp(23), dp(23)));
         tappable(wrap, round ? soft : raised, round ? 24 : 14, !round, action);
         return wrap;
+    }
+
+    LinearLayout card(int color) {
+        LinearLayout card = column();
+        card.setBackground(shape(color,20,true));
+        pad(card,16);
+        return card;
+    }
+
+    TextView badge(String value, boolean active) {
+        TextView badge = text(value,12,active ? accentInk : muted,true);
+        badge.setPadding(dp(9),dp(6),dp(9),dp(6));
+        badge.setBackground(shape(active ? soft : raised,10,false));
+        return badge;
+    }
+
+    View tab(String title, String symbol, boolean current, Runnable action) {
+        LinearLayout item = column();
+        item.setGravity(Gravity.CENTER);
+        item.setMinimumHeight(dp(52));
+        item.setPadding(dp(2),dp(4),dp(2),dp(4));
+        int color=current ? accentInk : muted;
+        item.addView(icon(symbol,color),new LinearLayout.LayoutParams(dp(20),dp(20)));
+        TextView label=text(title,12,color,true);
+        label.setGravity(Gravity.CENTER);
+        label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        add(item,label,3);
+        item.setContentDescription(title);
+        item.setSelected(current);
+        tappable(item,Color.TRANSPARENT,16,false,action);
+        return item;
+    }
+
+    View actionRow(String label, String supporting, String symbol, Runnable action) {
+        LinearLayout item=row();
+        item.setMinimumHeight(dp(56));
+        item.setPadding(dp(12),dp(10),dp(12),dp(10));
+        item.addView(icon(symbol,accentInk),new LinearLayout.LayoutParams(dp(22),dp(22)));
+        LinearLayout copy=column();
+        copy.setPadding(dp(12),0,dp(8),0);
+        copy.addView(text(label,16,text,true));
+        if(supporting!=null && !supporting.isEmpty())add(copy,text(supporting,13,muted,false),4);
+        copy.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        item.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
+        item.addView(icon("next",muted),new LinearLayout.LayoutParams(dp(16),dp(16)));
+        item.setContentDescription(supporting==null || supporting.isEmpty()?label:label+". "+supporting);
+        tappable(item,surface,16,true,action);
+        return item;
     }
 
     View icon(String symbol, int color) {
@@ -223,6 +346,14 @@ final class DriverUi {
                 case "send":
                     draw(canvas, 3, 4, 21, 12, 3, 20, 7, 12, 3, 4);
                     draw(canvas, 7, 12, 20, 12);
+                    break;
+                case "stop":
+                    canvas.drawRoundRect(6, 6, 18, 18, 2, 2, paint);
+                    break;
+                case "speaker":
+                    draw(canvas, 3, 9, 7, 9, 12, 5, 12, 19, 7, 15, 3, 15, 3, 9);
+                    canvas.drawArc(9, 7, 19, 17, -48, 96, false, paint);
+                    canvas.drawArc(7, 4, 23, 20, -48, 96, false, paint);
                     break;
                 case "back":
                     draw(canvas, 14, 5, 7, 12, 14, 19);

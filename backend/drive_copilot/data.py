@@ -140,12 +140,31 @@ class Store:
                 CREATE TABLE IF NOT EXISTS datasets (id TEXT PRIMARY KEY, name TEXT, demo INTEGER, has_bids INTEGER);
                 CREATE TABLE IF NOT EXISTS demo_seed (id INTEGER PRIMARY KEY CHECK (id = 1), digest TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS profiles (session_id TEXT PRIMARY KEY, data TEXT);
+                CREATE TABLE IF NOT EXISTS agent_preferences (session_id TEXT PRIMARY KEY, rules TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS events (run_id TEXT, seq INTEGER, data TEXT, PRIMARY KEY(run_id, seq));
                 CREATE TABLE IF NOT EXISTS driver_expenses (
                     session_id TEXT, dataset TEXT, driver_id TEXT, day TEXT, fuel INTEGER, other INTEGER,
                     PRIMARY KEY(session_id, dataset, driver_id, day)
                 );
+                CREATE TABLE IF NOT EXISTS finance_metadata (
+                    id INTEGER PRIMARY KEY CHECK (id = 1), nonce TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS driver_expense_versions (
+                    session_id TEXT NOT NULL, dataset TEXT NOT NULL, driver_id TEXT NOT NULL,
+                    day TEXT NOT NULL, observed_at TEXT NOT NULL, revision INTEGER NOT NULL,
+                    fuel INTEGER, other INTEGER, commission INTEGER, depreciation INTEGER, repair INTEGER,
+                    operation_id TEXT, operation_hash TEXT,
+                    PRIMARY KEY(session_id, dataset, driver_id, day, revision),
+                    UNIQUE(session_id, dataset, driver_id, operation_id)
+                );
+                CREATE TABLE IF NOT EXISTS driver_maintenance (
+                    session_id TEXT NOT NULL, dataset TEXT NOT NULL, driver_id TEXT NOT NULL,
+                    id TEXT NOT NULL, kind TEXT NOT NULL, due_day TEXT NOT NULL,
+                    created_at TEXT NOT NULL, completed_at TEXT,
+                    PRIMARY KEY(session_id, dataset, driver_id, id)
+                );
             """)
+            db.execute("INSERT OR IGNORE INTO finance_metadata VALUES (1, ?)", (uuid4().hex,))
 
     @contextmanager
     def connect(self):
@@ -177,6 +196,7 @@ class Store:
                     saved = db.execute("SELECT digest FROM demo_seed WHERE id=1").fetchone()
                     if db.execute("SELECT 1 FROM datasets WHERE id='demo'").fetchone():
                         if saved and saved["digest"] == revision:
+                            db.execute("UPDATE datasets SET name=? WHERE id='demo' AND name!=?", (name[:100], name[:100]))
                             return dataset
                         # Replace the bundled fixture in this transaction. Imported shifts, profiles and logs use separate tables.
                         for kind in (*SCHEMAS, "bid_evidence"):
@@ -327,25 +347,30 @@ class Store:
         dataset = shift["dataset"]
         if not shift["has_bids"]:
             return [], []
+        shifts, rides = {}, []
         with self.connect() as db:
-            shifts = [dict(row) for row in db.execute(
-                f"""SELECT shift_id, shift_start, shift_end FROM {table(dataset, 'shifts')}
-                    WHERE driver_id=? AND shift_end BETWEEN ? AND ? AND shift_id<>?
-                    AND shift_start < shift_end ORDER BY shift_start""",
-                (shift["driver_id"], stamp(since), stamp(before), shift["shift_id"]),
-            )]
-            rides = []
-            for past in shifts:
-                rides.extend(dict(row) for row in db.execute(
-                    f"""SELECT b.order_id, b.shift_id, b.done_ts, b.bid_price, b.pickup_m, o.trip_distance_m
-                        FROM {table(dataset, 'bids')} AS b
-                        LEFT JOIN {table(dataset, 'orders')} AS o ON o.order_id=b.order_id AND o.created_ts<=b.bid_ts
-                        WHERE b.shift_id=? AND b.driver_id=? AND b.outcome='done'
-                        AND b.bid_ts<=b.accept_ts AND b.accept_ts<>'' AND b.accept_ts<=b.done_ts
-                        AND b.done_ts BETWEEN ? AND ? ORDER BY b.done_ts""",
-                    (past["shift_id"], shift["driver_id"], max(past["shift_start"], stamp(since)), past["shift_end"]),
-                ))
-        return shifts, rides
+            observed = db.execute(
+                f"""SELECT s.shift_id, s.shift_start, s.shift_end, b.order_id, b.done_ts, b.bid_price, b.pickup_m,
+                           o.trip_distance_m
+                    FROM {table(dataset, 'shifts')} AS s
+                    LEFT JOIN {table(dataset, 'bids')} AS b ON b.shift_id=s.shift_id AND b.driver_id=s.driver_id
+                        AND b.outcome='done' AND b.bid_price IS NOT NULL AND b.bid_ts<=b.accept_ts
+                        AND b.accept_ts<>'' AND b.accept_ts<=b.done_ts
+                        AND b.done_ts BETWEEN s.shift_start AND s.shift_end AND b.done_ts>=:since
+                    LEFT JOIN {table(dataset, 'orders')} AS o ON o.order_id=b.order_id AND o.created_ts<=b.bid_ts
+                    WHERE s.driver_id=:driver AND s.shift_end BETWEEN :since AND :before AND s.shift_id<>:current
+                    AND s.shift_start<s.shift_end
+                    ORDER BY s.shift_start, s.rowid, b.done_ts, b.rowid""",
+                {"driver": shift["driver_id"], "since": stamp(since), "before": stamp(before),
+                 "current": shift["shift_id"]},
+            )
+            for row in observed:
+                shifts.setdefault(row["shift_id"], {key: row[key] for key in ("shift_id", "shift_start", "shift_end")})
+                if row["order_id"] is not None:
+                    rides.append({key: row[key] for key in (
+                        "order_id", "shift_id", "done_ts", "bid_price", "pickup_m", "trip_distance_m",
+                    )})
+        return list(shifts.values()), rides
 
     def orders(self, dataset, ids, now):
         if not ids:

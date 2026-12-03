@@ -1,8 +1,23 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.drive_copilot import ai
 from backend.drive_copilot.main import create_app
 from backend.drive_copilot.preview import DemoAccess
+
+
+def test_android_download_uses_configured_build(tmp_path, monkeypatch):
+    with TestClient(create_app(tmp_path / "apk.sqlite", agent_provider=None)) as client:
+        monkeypatch.delenv("DRIVE_ANDROID_APK_PATH", raising=False)
+        fallback = client.get("/download/android", follow_redirects=False)
+        assert fallback.status_code == 307
+        assert fallback.headers["location"].endswith("/DriveCopilot.apk")
+        apk = tmp_path / "DriveCopilot-current.apk"
+        apk.write_bytes(b"fixture")
+        monkeypatch.setenv("DRIVE_ANDROID_APK_PATH", str(apk))
+        download = client.get("/download/android")
+        assert download.content == b"fixture"
+        assert download.headers["content-disposition"].endswith('"DriveCopilot-current.apk"')
 
 
 def test_mobile_assistant_uses_isolated_session_and_caps_usage(tmp_path, monkeypatch):
@@ -106,14 +121,13 @@ def test_gigachat_followups_keep_three_turns_in_the_current_demo_shift(tmp_path,
         assert observed[-1] == ()
 
 
-def test_connected_demo_keeps_simulator_result_when_gigachat_cannot_confirm(tmp_path, monkeypatch):
-    async def wrong_confirmation(action, result):
-        assert action == "accept"
-        assert result == "Ставка 540 рублей записана."
-        return None
+def test_connected_demo_executes_standard_commands_without_a_model_request(tmp_path, monkeypatch):
+    async def unexpected_provider(*args, **kwargs):
+        pytest.fail("A standard command should not call GigaChat")
 
     monkeypatch.setenv("GIGACHAT_AUTH_KEY", "test-only")
-    monkeypatch.setattr(ai, "confirmed_reply", wrong_confirmation)
+    monkeypatch.setattr(ai, "assistant_message", unexpected_provider)
+    monkeypatch.setattr(ai, "confirmed_reply", unexpected_provider)
     preview = DemoAccess(create_app(tmp_path / "test.sqlite", demo_only=True), code=None)
     with TestClient(preview, base_url="https://demo.test") as client:
         client.get("/api/state")
