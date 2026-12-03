@@ -35,6 +35,7 @@ final class OfflineSpeech {
     // The exported voice styles are sorted F1–F5, M1–M5.
     private static final int FEMALE_VOICE = 0;
     private static final int MALE_VOICE = 5;
+    private static final int DRIVER_VOICE_STEPS = 4;
     // The Russian vocabulary spells the activation word as two known words.
     private static final String WAKE_GRAMMAR = "[\"ко пилот\", \"пилот\", \"автопилот\", \"[unk]\"]";
     private final Context context;
@@ -148,7 +149,7 @@ final class OfflineSpeech {
                 GenerationConfig generation = new GenerationConfig();
                 generation.setSid(speakerId == 1 ? MALE_VOICE : FEMALE_VOICE);
                 generation.setSpeed(1.05f);
-                generation.setNumSteps(6);
+                generation.setNumSteps(DRIVER_VOICE_STEPS);
                 generation.setExtra(Collections.singletonMap("lang", "ru"));
                 GeneratedAudio audio = loadVoice().generateWithConfig(expanded, generation);
                 return wave(audio.getSamples(), audio.getSampleRate());

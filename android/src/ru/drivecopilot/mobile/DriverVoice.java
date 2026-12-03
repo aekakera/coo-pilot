@@ -55,6 +55,7 @@ final class DriverVoice {
     private static final int INPUT = AudioFormat.CHANNEL_IN_MONO;
     private static final long COMMAND_WINDOW_MS = 7_000;
     private static final long SPEECH_PREPARE_LIMIT_MS = 5_000;
+    private static final long LOCAL_SPEECH_PREPARE_LIMIT_MS = 12_000;
     static final String DEFAULT_WAKE = "Копилот";
     static final String[] WAKE_NAMES = {DEFAULT_WAKE, "Помощник", "Ассистент"};
     private static final AudioAttributes SPEECH = new AudioAttributes.Builder()
@@ -182,13 +183,14 @@ final class DriverVoice {
         stopSpeaking();
         reply = clip;
         clip.queuedAt = SystemClock.elapsedRealtime();
+        long prepareLimit = speechEngine.isLocal() ? LOCAL_SPEECH_PREPARE_LIMIT_MS : SPEECH_PREPARE_LIMIT_MS;
         clip.prepareDeadline = () -> {
             if (reply != clip || clip.started) return;
             finish(clip);
-            CooDiagnostics.add(activity,"synthesis","timeout","device",SPEECH_PREPARE_LIMIT_MS);
+            CooDiagnostics.add(activity,"synthesis","timeout","device",prepareLimit);
             listener.onVoiceError("Голос не успел подготовиться.");
         };
-        ui.postDelayed(clip.prepareDeadline,SPEECH_PREPARE_LIMIT_MS);
+        ui.postDelayed(clip.prepareDeadline,prepareLimit);
         publish();
         clip.work = replies.submit(() -> prepare(clip, text));
     }

@@ -5,16 +5,18 @@ import math
 import os
 import ssl
 import time
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
 
 import httpx
 
 API = "https://api.giga.chat/v1"
+LEGACY_API = "https://gigachat.devices.sberbank.ru/api/v1"
 OAUTH = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
 CA = Path(__file__).resolve().parents[2] / "config" / "gigachat-root.pem"
 DEFAULT_TIMEOUT = 10.0
+LEGACY_PREFERENCE_SECONDS = 300
 DEFAULT_SCOPE = "GIGACHAT_API_PERS"
 SCOPES = (DEFAULT_SCOPE, "GIGACHAT_API_B2B", "GIGACHAT_API_CORP")
 OFFICIAL_PATHS = {"api.giga.chat": "/v1", "gigachat.devices.sberbank.ru": "/api/v1"}
@@ -62,6 +64,7 @@ class GigaChat:
         self.token = None
         self.expires = 0
         self.identity = None
+        self._legacy_until = 0.0
 
     def transport(self):
         if self.client is None:
@@ -97,28 +100,47 @@ class GigaChat:
             if self.token == token:
                 self.token = None
 
+    @asynccontextmanager
+    async def _open_response(self, method, path, body, token, accept):
+        endpoints = (self.base_url,)
+        if self.base_url == API:
+            endpoints = (LEGACY_API, API) if time.monotonic() < self._legacy_until else (API, LEGACY_API)
+        client = self.transport()
+        headers = {"Authorization": f"Bearer {token}", "Accept": accept}
+        for index, endpoint in enumerate(endpoints):
+            async with AsyncExitStack() as stack:
+                try:
+                    response = await stack.enter_async_context(client.stream(
+                        method, endpoint + path, json=body, headers=headers, follow_redirects=False,
+                    ))
+                except httpx.ConnectTimeout:
+                    if index + 1 == len(endpoints):
+                        raise
+                    continue
+                if response.is_success and endpoint == API:
+                    self._legacy_until = 0.0
+                elif response.is_success and index > 0:
+                    self._legacy_until = time.monotonic() + LEGACY_PREFERENCE_SECONDS
+                yield response
+                return
+
     async def request(self, method, path, key, body=None):
         for attempt in range(2):
             token = await self.access_token(key)
-            response = await self.transport().request(
-                method, self.base_url + path, json=body, follow_redirects=False,
-                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
-            )
-            if response.status_code == 401:
-                await self._invalidate(token)
-                if attempt == 0:
-                    continue
-            response.raise_for_status()
-            return response.json()
+            async with self._open_response(method, path, body, token, "application/json") as response:
+                if response.status_code == 401:
+                    await self._invalidate(token)
+                    if attempt == 0:
+                        continue
+                response.raise_for_status()
+                await response.aread()
+                return response.json()
 
     @asynccontextmanager
     async def stream(self, path: str, key: str, body: dict):
         for attempt in range(2):
             token = await self.access_token(key)
-            async with self.transport().stream(
-                "POST", self.base_url + path, json=body, follow_redirects=False,
-                headers={"Authorization": f"Bearer {token}", "Accept": "text/event-stream"},
-            ) as response:
+            async with self._open_response("POST", path, body, token, "text/event-stream") as response:
                 if response.status_code == 401:
                     await self._invalidate(token)
                     if attempt == 0:

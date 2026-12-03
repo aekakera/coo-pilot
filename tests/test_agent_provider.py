@@ -9,7 +9,7 @@ import pytest
 from backend.drive_copilot.agent_provider import (
     MAX_OUTPUT_TOKENS, MAX_REQUEST_BYTES, OPEN_MODEL, AgentProviderError, GigaChatProvider, TokenUsage, ToolCall,
 )
-from backend.drive_copilot.gigachat import GigaChat
+from backend.drive_copilot.gigachat import API, LEGACY_API, GigaChat
 
 
 USER = {"role": "user", "content": "Какова цена заказа?"}
@@ -136,6 +136,62 @@ def test_official_status_discovers_model_and_caches_concurrent_checks(monkeypatc
         assert requests == ["/api/v2/oauth", "/v1/models"]
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_official_connection_timeout_uses_the_working_endpoint_for_later_requests(stream):
+    requests = []
+
+    def handle(request):
+        requests.append(str(request.url))
+        if request.url.path == "/api/v2/oauth":
+            return httpx.Response(200, json={"access_token": "test-token", "expires_at": time.time() + 300})
+        assert request.headers["Authorization"] == "Bearer test-token"
+        if str(request.url).startswith(API):
+            raise httpx.ConnectTimeout("connection could not be established", request=request)
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "GigaChat-2-Pro"}]})
+        if stream:
+            return httpx.Response(200, content=b"data: [DONE]\n\n")
+        return httpx.Response(200, json={"model": "GigaChat-2-Pro"})
+
+    async def run():
+        transport = GigaChat(base_url=API)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            transport.client = client
+            await transport.request("GET", "/models", "test-key")
+            if stream:
+                async with transport.stream("/chat/completions", "test-key", {}) as response:
+                    assert await response.aread() == b"data: [DONE]\n\n"
+            else:
+                reply = await transport.request("POST", "/chat/completions", "test-key", {})
+                assert reply["model"] == "GigaChat-2-Pro"
+
+    asyncio.run(run())
+    assert requests[1:] == [API + "/models", LEGACY_API + "/models", LEGACY_API + "/chat/completions"]
+
+
+@pytest.mark.parametrize("failure", [httpx.ReadTimeout, httpx.ConnectError, httpx.HTTPStatusError])
+def test_official_endpoint_does_not_repeat_a_failed_completion(failure):
+    completions = []
+
+    def handle(request):
+        if request.url.path == "/api/v2/oauth":
+            return httpx.Response(200, json={"access_token": "test-token", "expires_at": time.time() + 300})
+        completions.append(str(request.url))
+        if failure is httpx.HTTPStatusError:
+            return httpx.Response(429)
+        raise failure("provider connection error", request=request)
+
+    async def run():
+        transport = GigaChat(base_url=API)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            transport.client = client
+            with pytest.raises(failure):
+                await transport.request("POST", "/chat/completions", "test-key", {})
+
+    asyncio.run(run())
+    assert completions == [API + "/chat/completions"]
 
 
 def test_auto_reselects_a_removed_model_without_reusing_its_function_state():
