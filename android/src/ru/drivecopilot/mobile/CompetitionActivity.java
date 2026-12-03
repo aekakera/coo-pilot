@@ -103,7 +103,13 @@ public final class CompetitionActivity extends Activity implements DriverVoice.L
     private void visual() {
         String theme = DriverUi.theme(DriverLocale.settings(this));
         ui = new DriverUi(this,!theme.equals("light"),theme.equals("night"));
+        getWindow().setStatusBarColor(ui.background);
+        getWindow().setNavigationBarColor(ui.background);
+        getWindow().getDecorView().setSystemUiVisibility(theme.equals("light")
+                ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
         ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(ui.background);
+        scroll.setOnApplyWindowInsetsListener(DriverUi::applySafeInsets);
         scroll.setFillViewport(true);
         content = ui.column();
         content.setBackgroundColor(ui.background);
