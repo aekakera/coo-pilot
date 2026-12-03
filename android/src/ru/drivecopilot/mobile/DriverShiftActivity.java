@@ -1413,6 +1413,10 @@ public final class DriverShiftActivity extends Activity implements LocationListe
         pref(preferences,msg(R.string.driver_order_sound),prefs.getBoolean("sound",true),()->prefs.edit()
             .putBoolean("sound",!prefs.getBoolean("sound",true)).apply());
         ui.add(body,preferences,12);
+        if (getApplication() instanceof DriveApi.DeviceProvider) {
+            ui.add(body,ui.actionRow("Полуфинал Drivee",null,"play",
+                    ()->startActivity(new Intent(this,CompetitionActivity.class))),8);
+        }
         pilotModeControl=ui.button(pilotModeLabel(),false,this::pilotModeSettings);
         ui.add(body,pilotModeControl,12);
         ui.add(body,ui.actionRow(msg(R.string.driver_voice_settings),null,"wave",this::pilotVoiceSettings),8);

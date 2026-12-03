@@ -470,7 +470,7 @@ def _supertonic_model(directory: str):
     ))
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=64)
 def _supertonic_wav(text: str, directory: str) -> bytes:
     import numpy as np
     import sherpa_onnx
@@ -543,7 +543,7 @@ async def synthesize(text: str, lang: str = 'ru') -> bytes:
     raise VoiceError('Провайдер озвучивания временно недоступен.', 502)
 
 
-async def prewarm() -> None:
+async def prewarm(extra_phrases=()) -> None:
     status = provider_status()
     jobs = []
     if 'zipformer' in status['stt']:
@@ -551,7 +551,7 @@ async def prewarm() -> None:
     if 'vosk' in status['stt']:
         jobs.append(asyncio.to_thread(_warm_model, 'vosk', _vosk_model, os.environ['VOSK_MODEL_PATH']))
     if {'supertonic', 'vits', 'piper'}.intersection(status['tts']):
-        jobs.extend(synthesize(phrase) for phrase in WARM_PHRASES)
+        jobs.extend(synthesize(phrase) for phrase in dict.fromkeys((*WARM_PHRASES, *extra_phrases)))
     for result in await asyncio.gather(*jobs, return_exceptions=True):
         if isinstance(result, Exception):
             LOGGER.info('Provider warm-up failed (%s)', type(result).__name__)

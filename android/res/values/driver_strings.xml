@@ -260,6 +260,8 @@
     <string name="driver_recognizing">Распознаю</string>
     <string name="driver_preparing_voice">Готовлю голос</string>
     <string name="driver_listening">Слушаю</string>
+    <string name="driver_mic_disabled">Микрофон выключен</string>
+    <string name="driver_wait_for_wake">Жду «%1$s»</string>
     <string name="driver_thinking">Думаю</string>
     <string name="driver_shorter_question">Задайте вопрос короче.</string>
     <string name="driver_question_limit">До %1$d знаков в сообщении.</string>
@@ -269,6 +271,7 @@
     <string name="driver_ai_logs_failed">Не удалось сохранить журнал.</string>
     <string name="driver_shift_read_failed">Не удалось прочитать состояние смены.</string>
     <string name="driver_ai_unavailable">Копилот не ответил. Проверьте подключение в настройках.</string>
+    <string name="driver_ai_response_invalid">Ответ сервера не распознан. Повторите вопрос.</string>
     <string name="driver_ai_timeout">GigaChat не ответил вовремя. Повторите вопрос.</string>
     <string name="driver_ai_offline">ИИ недоступен без интернета. История и учебные команды работают.</string>
     <string name="driver_action_verify_failed">Не удалось проверить команду. Повторите фразу.</string>

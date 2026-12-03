@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import codecs
 import io
 import math
 import sqlite3
@@ -71,7 +72,7 @@ class DatasetError(ValueError):
 def csv_inputs(source):
     if isinstance(source, Path) and source.is_dir():
         files = {name: source / f"{name}.csv" for name in SCHEMAS if (source / f"{name}.csv").is_file()}
-        yield files, lambda file: file.open(encoding="utf-8-sig", newline="")
+        yield files, lambda file: detected_text(file.open("rb"))
         return
     with zipfile.ZipFile(source) as archive:
         files = {}
@@ -85,7 +86,39 @@ def csv_inputs(source):
             files[name] = info
         if sum(f.file_size for f in files.values()) > 1_500_000_000:
             raise DatasetError("Объём CSV после распаковки превышает 1,5 ГБ.")
-        yield files, lambda file: io.TextIOWrapper(archive.open(file), encoding="utf-8-sig", newline="")
+        yield files, lambda file: detected_text(archive.open(file))
+
+
+def detected_text(stream):
+    sample = stream.read(65536)
+    stream.seek(0)
+    if sample.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        encoding = "utf-16"
+    else:
+        encoding = "utf-8-sig"
+        try:
+            codecs.getincrementaldecoder(encoding)().decode(sample, final=False)
+        except UnicodeDecodeError:
+            encoding = "cp1251"
+    return io.TextIOWrapper(stream, encoding=encoding, newline="")
+
+
+def csv_reader(stream, columns):
+    header = stream.readline(32_768)
+    stream.seek(0)
+    delimiters = (",", ";", "\t")
+    delimiter = max(delimiters, key=lambda mark: len(set(columns).intersection(next(csv.reader([header], delimiter=mark)))))
+    return csv.DictReader(stream, delimiter=delimiter, strict=True)
+
+
+def insert_rows(db, target, query, rows, identity):
+    before = db.total_changes
+    db.executemany(query, rows)
+    if identity and db.total_changes-before != len(rows):
+        for row in rows:
+            previous = db.execute(f'SELECT * FROM {target} WHERE "{identity}"=?', (row[0],)).fetchone()
+            if tuple(previous) != row:
+                raise DatasetError("Один идентификатор содержит разные записи.")
 
 
 def clean_row(name: str, row: dict) -> tuple:
@@ -116,6 +149,8 @@ def clean_row(name: str, row: dict) -> tuple:
         distances = values["pickup_m"].split(";") if ids else []
         if len(ids) != len(distances) or len(set(ids)) != len(ids) or any(not key.strip() for key in ids):
             raise ValueError("несогласованные списки order_ids и pickup_m")
+        if any(distance.strip() and not distance.strip().isdecimal() for distance in distances):
+            raise ValueError("недопустимое расстояние подачи в снимке ленты")
         if any(int(d) < 0 for d in distances if d.strip()):
             raise ValueError("отрицательное расстояние подачи")
     if name == "shifts" and values["shift_end"] and values["shift_end"] < values["shift_start"]:
@@ -211,30 +246,41 @@ class Store:
                         for col in db_columns
                     )
                     db.execute(f"CREATE TABLE {target} ({fields})")
+                    index = f"d_{dataset}_{kind}_idx"
+                    keys = ",".join(INDEXES[kind])
+                    identity = columns[0] if kind in {"shifts", "orders"} else None
+                    if identity:
+                        db.execute(f"CREATE UNIQUE INDEX {index} ON {target} ({keys})")
                     if kind in files:
                         with open_csv(files[kind]) as stream:
-                            reader = csv.DictReader(stream)
+                            reader = csv_reader(stream, columns)
                             absent = set(columns) - set(reader.fieldnames or ())
                             if kind == "shifts":
                                 absent.discard("shift_end")
                             if absent:
                                 raise DatasetError(f"{kind}.csv: нет колонок {', '.join(sorted(absent))}.")
                             query = f"INSERT INTO {target} VALUES ({','.join('?' for _ in db_columns)})"
+                            if identity:
+                                query += f' ON CONFLICT("{identity}") DO NOTHING'
                             batch = []
+                            previous = None
                             for row in reader:
                                 if kind == "shifts":
                                     row.setdefault("shift_end", "")
                                 try:
-                                    batch.append(clean_row(kind, row))
+                                    normalized = clean_row(kind, row)
                                 except (ValueError, OverflowError) as exc:
                                     raise DatasetError(f"{kind}.csv, строка {reader.line_num}: {exc}.") from exc
+                                if normalized == previous:
+                                    continue
+                                batch.append(normalized)
+                                previous = normalized
                                 if len(batch) == 4000:
-                                    db.executemany(query, batch)
+                                    insert_rows(db, target, query, batch, identity)
                                     batch.clear()
-                            db.executemany(query, batch)
-                    index = f"d_{dataset}_{kind}_idx"
-                    unique = "UNIQUE" if kind in {"shifts", "orders"} else ""
-                    db.execute(f"CREATE {unique} INDEX {index} ON {target} ({','.join(INDEXES[kind])})")
+                            insert_rows(db, target, query, batch, identity)
+                    if not identity:
+                        db.execute(f"CREATE INDEX {index} ON {target} ({keys})")
                 self._infer_shifts(db, dataset)
                 if not db.execute(f"SELECT 1 FROM {table(dataset, 'shifts')} LIMIT 1").fetchone():
                     raise DatasetError("В наборе нет ни одной смены.")
@@ -325,7 +371,7 @@ class Store:
         with self.connect() as db:
             return [r["id"] for r in db.execute("SELECT id FROM datasets WHERE demo=0")]
 
-    def timeline(self, shift):
+    def timeline(self, shift, *, include_completed=True):
         dataset = shift["dataset"]
         with self.connect() as db:
             result = []
@@ -335,12 +381,13 @@ class Store:
                     (shift["shift_id"], shift["shift_start"], shift["shift_end"]),
                 ):
                     result.append((parse_time(row[key]), kind, dict(row)))
-            for row in db.execute(
-                f"SELECT * FROM {table(dataset, 'bids')} WHERE shift_id=? AND outcome='done' AND done_ts BETWEEN ? AND ?",
-                (shift["shift_id"], shift["shift_start"], shift["shift_end"]),
-            ):
-                if row["bid_ts"] <= row["accept_ts"] <= row["done_ts"] and row["accept_ts"]:
-                    result.append((parse_time(row["done_ts"]), "completed", dict(row)))
+            if include_completed:
+                for row in db.execute(
+                    f"SELECT * FROM {table(dataset, 'bids')} WHERE shift_id=? AND outcome='done' AND done_ts BETWEEN ? AND ?",
+                    (shift["shift_id"], shift["shift_start"], shift["shift_end"]),
+                ):
+                    if row["bid_ts"] <= row["accept_ts"] <= row["done_ts"] and row["accept_ts"]:
+                        result.append((parse_time(row["done_ts"]), "completed", dict(row)))
             return sorted(result, key=lambda event: event[0])
 
     def past_activity(self, shift, before, since):

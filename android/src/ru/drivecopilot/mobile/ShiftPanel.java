@@ -130,7 +130,7 @@ final class ShiftPanel extends LinearLayout {
         return Math.max(base, Math.min(expanded, Math.min(ui.dp(390), available * 3 / 5)));
     }
 
-    private int handleHeight(int index) { return ui.dp(index==COLLAPSED ? 48 : orderDetails ? 22 : 30); }
+    private int handleHeight(int index) { return ui.dp(48); }
     private void resize(int h) {
         ViewGroup.LayoutParams lp=getLayoutParams();
         if (lp!=null && lp.height!=h) { lp.height=h; setLayoutParams(lp); }

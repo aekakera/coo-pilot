@@ -26,9 +26,12 @@ final class DriverOrderFeed extends LinearLayout {
 
     private final DriverUi ui;
     private final LinearLayout content;
+    private final LinearLayout filterBar;
     private final EnumMap<Category,TextView> filters=new EnumMap<>(Category.class);
     private final Consumer<Category> select;
-    private final boolean stacked;
+    private boolean stacked;
+    private Category selected;
+    private Runnable rebuildOrder;
     private TextView age;
 
     DriverOrderFeed(Context context,DriverUi ui,Category initial,Consumer<Category> select){
@@ -38,13 +41,24 @@ final class DriverOrderFeed extends LinearLayout {
         android.content.res.Configuration config=getResources().getConfiguration();
         stacked=config.fontScale>=1.25f || (config.screenWidthDp>0 && config.screenWidthDp<320);
         setOrientation(VERTICAL);
+        filterBar=ui.column();
+        addView(filterBar);
+        content=ui.column();
+        ui.add(this,content,12);
+        selected=initial;
+        buildFilters();
+    }
+
+    private void buildFilters(){
+        filterBar.removeAllViews();
+        filters.clear();
         LinearLayout row=null;
         for(Category category:Category.values()){
             boolean newRow=category==Category.ALL || (stacked && category==Category.COURIER);
             if(newRow){
                 row=ui.row();
                 row.setBaselineAligned(false);
-                ui.add(this,row,category==Category.ALL?0:6);
+                ui.add(filterBar,row,category==Category.ALL?0:6);
             }
             TextView filter=ui.text(ui.msg(category.label),13,ui.text,true);
             filter.setGravity(Gravity.CENTER);
@@ -55,12 +69,11 @@ final class DriverOrderFeed extends LinearLayout {
             row.addView(filter,width);
             filters.put(category,filter);
         }
-        content=ui.column();
-        ui.add(this,content,12);
-        highlight(initial);
+        highlight(selected);
     }
 
     void highlight(Category selected){
+        this.selected=selected;
         filters.forEach((category,filter)->{
             boolean active=category==selected;
             filter.setTextColor(active?ui.accentText:ui.text);
@@ -71,6 +84,7 @@ final class DriverOrderFeed extends LinearLayout {
 
     void show(View view){
         age=null;
+        rebuildOrder=null;
         content.removeAllViews();
         content.addView(view);
     }
@@ -81,6 +95,7 @@ final class DriverOrderFeed extends LinearLayout {
         if(!stacked)line.setGravity(Gravity.TOP);
         card.addView(line);
         show(card);
+        rebuildOrder=()->showOrder(order,pickupDistance,receivedAt,open,menu);
         card.setPadding(ui.dp(12),ui.dp(12),ui.dp(12),ui.dp(7));
         ui.tappable(card,ui.surface,18,true,open);
 
@@ -145,8 +160,18 @@ final class DriverOrderFeed extends LinearLayout {
             badge.setPadding(ui.dp(7),ui.dp(4),ui.dp(7),ui.dp(4));
             LayoutParams badgeSize=new LayoutParams(-2,-2);
             badgeSize.setMarginStart(ui.dp(7));
-            badge.setMaxWidth(ui.dp(112));
             priceLine.addView(badge,badgeSize);
+            priceLine.addOnLayoutChangeListener((row,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
+                float wanted=fare.getPaint().measureText(fare.getText().toString())+badge.getPaint().measureText(payment)+ui.dp(21);
+                boolean wrap=right-left<wanted;
+                int target=wrap?VERTICAL:HORIZONTAL;
+                if(priceLine.getOrientation()==target)return;
+                priceLine.setOrientation(target);
+                badgeSize.setMarginStart(wrap?0:ui.dp(7));
+                badgeSize.topMargin=wrap?ui.dp(4):0;
+                badge.setLayoutParams(badgeSize);
+                priceLine.requestLayout();
+            });
         }
         ui.add(trip,priceLine,8);
         if(pickupDistance!=null)
@@ -154,6 +179,17 @@ final class DriverOrderFeed extends LinearLayout {
         View more=ui.iconButton("more",ui.msg(R.string.driver_feed_order_actions),()->{});
         more.setOnClickListener(menu::accept);
         line.addView(more,new LayoutParams(ui.dp(48),ui.dp(48)));
+    }
+
+    @Override protected void onSizeChanged(int width,int height,int previousWidth,int previousHeight){
+        super.onSizeChanged(width,height,previousWidth,previousHeight);
+        boolean narrow=getResources().getConfiguration().fontScale>=1.25f || width<ui.dp(304);
+        if(width<=0 || stacked==narrow)return;
+        stacked=narrow;
+        post(()->{
+            buildFilters();
+            if(rebuildOrder!=null)rebuildOrder.run();
+        });
     }
 
     void updateAge(long receivedAt){

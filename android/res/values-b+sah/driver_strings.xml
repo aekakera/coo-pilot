@@ -207,6 +207,8 @@
     <string name="driver_recognizing">Истэбин</string>
     <string name="driver_preparing_voice">Саҥаны бэлэмниибин</string>
     <string name="driver_listening">Истэбин</string>
+    <string name="driver_mic_disabled">Микрофон араарыллыбыт</string>
+    <string name="driver_wait_for_wake">«%1$s» диэ</string>
     <string name="driver_thinking">Толкуйдуубун</string>
     <string name="driver_shorter_question">Ыйытыыны кылгастык суруй.</string>
     <string name="driver_question_limit">Сурукка %1$d бэлиэҕэ диэри.</string>
@@ -216,6 +218,7 @@
     <string name="driver_ai_logs_failed">Сурунаал хараллыбата.</string>
     <string name="driver_shift_read_failed">Үлэ туруга аахсыбата.</string>
     <string name="driver_ai_unavailable">Копилот хоруйдаабата. Хат көр.</string>
+    <string name="driver_ai_response_invalid">Сиэрбэр хоруйа өйдөммөт. Ыйытыгы хаттаа.</string>
     <string name="driver_ai_timeout">GigaChat хоруйдаабата. Хат ыйыт.</string>
     <string name="driver_ai_offline">Интэрниэт суох. Сакаас историята уонна үөрэнии үлэлииллэр.</string>
     <string name="driver_action_verify_failed">Дьайыы бэрэбиэркэлэммэтэ. Хатылаа.</string>

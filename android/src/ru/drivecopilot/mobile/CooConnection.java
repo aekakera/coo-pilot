@@ -189,7 +189,8 @@ final class CooConnection implements NativeMapNetwork.Tiles, NativeMapNetwork.Ro
             JSONObject legacy = read("assistant/question", new JSONObject().put("text", body.getString("text")), 24000);
             // Older servers can answer a question, but cannot propose a native action.
             return new JSONObject().put("answer", legacy.opt("answer"))
-                    .put("provider", "GigaChat").put("voice", false).put("context_bound", false);
+                    .put("provider", legacy.optString("provider", ""))
+                    .put("model", legacy.optString("model", "")).put("voice", false).put("context_bound", false);
         }
 
         JSONObject providerStatus() throws IOException, JSONException {
@@ -216,7 +217,18 @@ final class CooConnection implements NativeMapNetwork.Tiles, NativeMapNetwork.Ro
         }
 
         // Fish returns signed 16-bit mono PCM. Stream it without waiting for the whole clip.
-        void stream(String text,float speed,Started started,DoubleConsumer level) throws IOException,JSONException,InterruptedException {
+        private boolean audibleSamplesSubmitted;
+
+        synchronized boolean audioCommitted() { return audibleSamplesSubmitted; }
+
+        synchronized boolean cancelBeforeAudio() {
+            if (audibleSamplesSubmitted || cancelled) return false;
+            cancel();
+            return true;
+        }
+
+        void stream(String text,float speed,Started started,DoubleConsumer level,
+                    java.util.function.BooleanSupplier current) throws IOException,JSONException,InterruptedException {
             HttpURLConnection c=connect(this,"coo/voice",new JSONObject().put("text",text),true);
             AudioTrack track=null;
             AudioFocusRequest focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
@@ -242,7 +254,7 @@ final class CooConnection implements NativeMapNetwork.Tiles, NativeMapNetwork.Ro
                 if(!focused)throw new IOException("Звук занят другим приложением.");
                 DriverVoice.applySpeed(track, speed);
                 play(track);
-                writeAudio(input,track,started,level);
+                writeAudio(input,track,started,level,current);
             }finally{
                 if(track!=null)release(track);
                 if(focused)audio.abandonAudioFocusRequest(focus);
@@ -250,7 +262,8 @@ final class CooConnection implements NativeMapNetwork.Tiles, NativeMapNetwork.Ro
             }
         }
 
-        private void writeAudio(InputStream input,AudioTrack track,Started started,DoubleConsumer level)
+        private void writeAudio(InputStream input,AudioTrack track,Started started,DoubleConsumer level,
+                                java.util.function.BooleanSupplier current)
                 throws IOException,InterruptedException {
             AtomicBoolean heard=new AtomicBoolean();
             Runnable notifyStarted=()->{if(heard.compareAndSet(false,true))started.run();};
@@ -278,8 +291,13 @@ final class CooConnection implements NativeMapNetwork.Tiles, NativeMapNetwork.Ro
                     level.accept(Math.sqrt(square/(length/2))/32768);
                 }
                 for(int pos=0;pos<length;){
-                    check();
-                    int count=track.write(buf,pos,length-pos,AudioTrack.WRITE_NON_BLOCKING);
+                    int count;
+                    synchronized(this){
+                        check();
+                        if(!current.getAsBoolean())throw new IOException("Заказ изменился до озвучивания.");
+                        count=track.write(buf,pos,length-pos,AudioTrack.WRITE_NON_BLOCKING);
+                        if(count>0 && onset>0 && frames+count/2>=onset)audibleSamplesSubmitted=true;
+                    }
                     if(count<0)throw new IOException("Ошибка звука.");
                     if(count==0){Thread.sleep(8);continue;}
                     pos+=count;

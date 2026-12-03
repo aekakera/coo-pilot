@@ -29,17 +29,24 @@ interface InputOptions {
   onPhraseError?: (message: string) => void
   onSpeechStart?: () => void
   ignoreAudio?: () => boolean
-  transcribe?: (wav: Blob, signal: AbortSignal) => Promise<string>
+  transcribe?: (wav: Blob, signal: AbortSignal, endedAt: string) => Promise<string>
+  deviceId?: string
+  endSilenceMs?: number
+  audioProcessing?: boolean
 }
 
 interface OutputOptions {
   synthesize?: (text: string, signal: AbortSignal) => Promise<Blob>
   speed?: number
+  nativeFallback?: boolean
+  onLoad?: (milliseconds: number) => void
+  deviceId?: () => string
+  echoTailMs?: number
 }
 
 interface SpeechOptions {
   beforeStart?: (signal: AbortSignal) => boolean | Promise<boolean>
-  onStart?: (iso: string) => void
+  onStart?: (iso: string, durationMs?: number) => void
   onEnd?: () => void
   onError?: (message: string) => void
 }
@@ -100,6 +107,8 @@ const CAPTURE_PROCESSOR = `
 /** Adaptive speech segmentation with a short preroll and a monotonic sample clock. */
 class VoiceActivity {
   private floor = 0.0015
+  private readonly calibration: number[] = []
+  private calibrating: boolean
   private prefix: Float32Array[] = []
   private prefixSamples = 0
   private voicedSamples = 0
@@ -108,13 +117,28 @@ class VoiceActivity {
   private speechSamples = 0
   private lastVoicedAt = 0
 
-  constructor(private readonly rate: number, private readonly onBegin: () => void) {}
+  constructor(private readonly rate: number, private readonly onBegin: () => void,
+              private readonly endSilenceMs = 320, private readonly calibrateNoise = false) {
+    this.calibrating = calibrateNoise
+  }
 
   feed(frame: Float32Array, capturedAt: number) {
     let energy = 0
     for (const sample of frame) energy += sample * sample
     const amplitude = Math.sqrt(energy / frame.length)
-    const voiced = amplitude > Math.max(0.004, this.floor * 2.8)
+    if (this.calibrating) {
+      this.calibration.push(amplitude)
+      if (this.calibration.length >= Math.ceil(this.rate * .36 / frame.length)) {
+        this.calibration.sort((left, right) => left - right)
+        this.floor = Math.max(.0015, this.calibration[Math.floor(this.calibration.length * .65)])
+        this.calibration.length = 0
+        this.calibrating = false
+      }
+      return null
+    }
+    const active = this.speech.length > 0
+    const threshold = active && this.calibrateNoise ? Math.max(.003, this.floor * 1.7) : Math.max(.004, this.floor * 2.8)
+    const voiced = amplitude > threshold
     if (!this.speech.length) {
       this.prefix.push(frame)
       this.prefixSamples += frame.length
@@ -142,9 +166,9 @@ class VoiceActivity {
     } else {
       this.silence += frame.length
     }
-    if (this.silence < this.rate * 0.32 && this.speechSamples < this.rate * 12) return null
+    if (this.silence < this.rate * this.endSilenceMs / 1000 && this.speechSamples < this.rate * 12) return null
 
-    const phrase = this.voicedSamples >= this.rate * 0.08
+    const phrase = this.voicedSamples >= this.rate * 0.08 && (!this.calibrateNoise || this.silence >= this.rate * .08)
       ? { wav: wavFromFrames(this.speech, this.speechSamples, this.rate), endedAt: new Date(this.lastVoicedAt).toISOString() }
       : null
     this.reset()
@@ -159,6 +183,7 @@ class VoiceActivity {
     this.voicedSamples = 0
     this.silence = 0
   }
+
 }
 
 function wavFromFrames(frames: Float32Array[], count: number, sourceRate: number): Blob {
@@ -336,7 +361,12 @@ export class VoiceInput {
     void context.resume().catch(() => undefined)
     let stream: MediaStream
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+      const { deviceId } = this.options
+      const processing = this.options.audioProcessing ?? true
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: processing, noiseSuppression: processing, autoGainControl: processing,
+          ...(deviceId ? { deviceId: { exact: deviceId } } : {}) },
+      })
     } catch (error) {
       if (error instanceof DOMException && error.name === 'NotAllowedError') throw new Error('Разрешите доступ к микрофону в браузере.')
       throw new Error('Не удалось открыть микрофон. Проверьте устройство и разрешения.')
@@ -384,7 +414,7 @@ export class VoiceInput {
     const detector = new VoiceActivity(rate, () => {
       this.options.onStatus?.('capturing')
       this.options.onSpeechStart?.()
-    })
+    }, this.options.endSilenceMs, this.options.audioProcessing === false)
     let pending = 0
     let requests = Promise.resolve()
     let ignoring = false
@@ -410,7 +440,7 @@ export class VoiceInput {
       this.options.onStatus?.('transcribing')
       requests = requests.then(async () => {
         if (signal.aborted) return
-        const text = (await transcribe(phrase.wav, signal)).trim()
+        const text = (await transcribe(phrase.wav, signal, phrase.endedAt)).trim()
         if (signal.aborted) return
         if (text) await this.options.onTranscript({ text, endedAt: phrase.endedAt })
         else this.options.onPhraseError?.('Фразу не удалось разобрать. Попробуйте ещё раз.')
@@ -462,26 +492,37 @@ export class VoiceOutput {
     const { signal } = active
     const playback: SpeechOptions = {
       ...options,
-      onStart: startedAt => {
+      onStart: (startedAt, durationMs) => {
         this.echoUntil = Infinity
-        options.onStart?.(startedAt)
+        options.onStart?.(startedAt, durationMs)
       },
       onEnd: () => {
-        this.echoUntil = performance.now() + 200
+        this.echoUntil = performance.now() + (this.options.echoTailMs ?? 200)
         options.onEnd?.()
       },
     }
     try {
+      const startedLoading = performance.now()
       const blob = await this.audio(phrase, signal)
+      this.options.onLoad?.(Math.round(performance.now() - startedLoading))
       if (signal.aborted) return false
       if (blob) {
         try {
+          const output = this.player as HTMLAudioElement & { setSinkId?: (id: string) => Promise<void>; sinkId?: string }
+          const device = this.options.deviceId?.() ?? ''
+          if (output.setSinkId && device !== output.sinkId) {
+            try { await output.setSinkId(device) }
+            catch { throw new Error('Не удалось выбрать динамики. Проверьте подключение устройства.') }
+          }
+          if (signal.aborted) return false
           return await this.play(blob, signal, playback)
         } catch (error) {
           if (!(error instanceof AudioStartError)) throw error
           this.cache.delete(phrase)
+          if (this.options.nativeFallback === false) throw error
         }
       }
+      if (this.options.nativeFallback === false) throw new Error('Локальное озвучивание недоступно.')
       if ((options.beforeStart && !await options.beforeStart(signal)) || signal.aborted) return false
       return await this.speakNative(phrase, signal, playback)
     } catch (error) {
@@ -536,7 +577,8 @@ export class VoiceOutput {
         if (finished) return
         window.clearTimeout(timeout)
         started = true
-        options.onStart?.(new Date().toISOString())
+        options.onStart?.(new Date().toISOString(),
+          Number.isFinite(audio.duration) ? Math.round(audio.duration * 1000 / audio.playbackRate) : undefined)
       }, { once: true, signal: events.signal })
       audio.addEventListener('ended', () => finish(), { once: true, signal: events.signal })
       audio.addEventListener('error', () => finish(started ? new Error('Воспроизведение прервалось.')

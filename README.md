@@ -2,7 +2,7 @@
 
 Drive Copilot помогает сравнивать заказы, следить за выручкой и разбирать смены. В симуляторе можно делать ставки и задавать вопросы голосом или текстом.
 
-[Учебная смена](https://drive-copilot.onrender.com/app) · [Android](docs/ANDROID.md) · [iPhone](docs/PWA.md)
+[Учебная смена](https://drive-copilot.onrender.com/app) · [Стенд полуфинала Drivee](docs/SEMIFINAL.md) · [Android](docs/ANDROID.md) · [iPhone](docs/PWA.md)
 
 Для разработки iOS откройте проект SwiftUI в Xcode. [Сборка iOS](ios/README.md)
 

@@ -20,6 +20,11 @@ try:
 except ImportError:  # Chaquopy loads device_replay as a top-level module.
     from assistant_relay import AssistantRelay, RelayUnavailable, describe_failure
 
+try:
+    from .competition_replay import CompetitionReplay, PREFIX
+except ImportError:
+    from competition_replay import CompetitionReplay, PREFIX
+
 SESSION_ID = "android-device"
 DIAGNOSTICS = {
     "demo_only": False, "map_provider": "osm", "llm": ["gigachat"], "stt": ["vosk"],
@@ -45,6 +50,7 @@ class DeviceReplay:
         except (OSError, ValueError, KeyError, DatasetError):
             selected = self.store.select_shift("demo", "102")
         self.replay = Replay(self.store, self.rules, SESSION_ID, selected)
+        self.contest = None
 
     def state(self):
         with self.lock:
@@ -178,12 +184,18 @@ class DeviceReplay:
 
     def validate_speech(self, speech_id):
         with self.lock:
+            if speech_id.startswith(PREFIX):
+                return self.contest is not None and self.contest.permit(speech_id)
             if speech_id.startswith('scene-'):
                 return self.replay.scene.check_speech(speech_id)
             return self.replay.check_speech(speech_id)
 
     def mark_speech_started(self, speech_id, real_ts):
         with self.lock:
+            if speech_id.startswith(PREFIX):
+                if self.contest:
+                    self.contest.played(speech_id, real_ts)
+                return
             at = real_time(real_ts)
             if speech_id.startswith('scene-'):
                 self.replay.scene.start_speech(speech_id, at.isoformat(timespec='milliseconds'))
@@ -193,3 +205,15 @@ class DeviceReplay:
     def log(self):
         with self.lock:
             return self.replay.csv_log()
+
+    def competition(self, action, raw):
+        with self.lock:
+            if self.contest is None:
+                self.contest = CompetitionReplay(self.store)
+            return self.contest.invoke(action, raw)
+
+    def competition_log(self, identifier):
+        with self.lock:
+            if self.contest is None:
+                self.contest = CompetitionReplay(self.store)
+            return self.contest.export(identifier)

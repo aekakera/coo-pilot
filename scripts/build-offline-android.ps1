@@ -11,7 +11,7 @@ $runtime = Join-Path $repository '.runtime/android-offline'
 $stage = Join-Path $runtime 'stage'
 $assets = Join-Path $stage 'assets'
 $python = Join-Path $stage 'python'
-New-Item -ItemType Directory -Force -Path "$stage/res/values",$assets,"$assets/models", "$python/backend/drive_copilot", "$python/data/demo", "$python/config", "$python/prompts" | Out-Null
+New-Item -ItemType Directory -Force -Path "$stage/res/values",$assets,"$assets/models", "$python/backend/drive_copilot", "$python/data/demo", "$python/data/rehearsal", "$python/config", "$python/prompts" | Out-Null
 $manifest = Get-Content -LiteralPath "$repository/android/AndroidManifest.xml" -Raw -Encoding UTF8
 $manifest = $manifest.Replace(' package="ru.drivecopilot.mobile"', '').Replace('<application ', '<application android:name=".OfflineApplication" ')
 $manifest = $manifest -replace '(?m)^\s*<uses-sdk[^>]+/>\r?\n', ''
@@ -27,11 +27,15 @@ Copy-Item -LiteralPath "$repository/frontend/src/fonts/OFL.txt" -Destination "$a
 Copy-Item -LiteralPath "$repository/frontend/public/licenses/lucide.txt" -Destination "$assets/Lucide-LICENSE.txt"
 Copy-Item -LiteralPath "$repository/android/offline/python/device_replay.py" -Destination $python
 Copy-Item -LiteralPath "$repository/android/offline/python/assistant_relay.py" -Destination $python
-foreach ($module in '__init__.py','ai.py','analytics.py','commands.py','data.py','demo_scene.py','finance_book.py','gigachat.py','rules.py','simulator.py') {
+Copy-Item -LiteralPath "$repository/android/offline/python/competition_replay.py" -Destination $python
+foreach ($module in '__init__.py','ai.py','analytics.py','commands.py','data.py','demo_scene.py','finance_book.py','gigachat.py','rules.py','simulator.py','semifinal_case.py','semifinal_run.py','semifinal_rules.py') {
     Copy-Item -LiteralPath "$repository/backend/drive_copilot/$module" -Destination "$python/backend/drive_copilot"
 }
 New-Item -ItemType File -Force -Path "$python/backend/__init__.py" | Out-Null
 Copy-Item -Path "$repository/data/demo/*.csv" -Destination "$python/data/demo"
+foreach ($caseFile in 'feed_snapshots.csv','smart_notifications.csv','orders.csv','zone_distances.csv') {
+    Copy-Item -LiteralPath "$repository/data/rehearsal/$caseFile" -Destination "$python/data/rehearsal"
+}
 Copy-Item -LiteralPath "$repository/config/rules.json" -Destination "$python/config"
 Copy-Item -LiteralPath "$repository/config/gigachat-root.pem" -Destination "$python/config"
 Copy-Item -LiteralPath "$repository/prompts/general_questions.md" -Destination "$python/prompts"

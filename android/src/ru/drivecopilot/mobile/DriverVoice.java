@@ -159,15 +159,23 @@ final class DriverVoice {
     }
 
     void speak(String id, String text) {
-        if (closed || id == null || id.isEmpty() || text == null || text.trim().isEmpty() || !played.add(id)) return;
-        if (played.size() > 256) played.remove(played.iterator().next());
+        if (closed || id == null || id.isEmpty() || text == null || text.trim().isEmpty() || played.contains(id)
+                || (reply != null && id.equals(reply.id))) return;
         speakAgain(id, text);
     }
 
     void speakAgain(String id, String text) {
-        if (closed || id == null || id.isEmpty() || text == null || text.trim().isEmpty()) return;
-        enqueue(new Playback(id, speaker, speed), text);
+        speakAgain(id,text,()->true);
     }
+
+    void speakAgain(String id, String text, java.util.function.BooleanSupplier valid) {
+        if (closed || id == null || id.isEmpty() || text == null || text.trim().isEmpty()) return;
+        Playback clip = new Playback(id, speaker, speed);
+        clip.valid = valid;
+        enqueue(clip, text);
+    }
+
+    boolean hasPlayback() { return reply != null; }
 
     private void enqueue(Playback clip, String text) {
         stopSpeaking();
@@ -460,6 +468,11 @@ final class DriverVoice {
             track.release();
             return;
         }
+        if (!clip.valid.getAsBoolean()) {
+            track.release();
+            finish(clip);
+            return;
+        }
         clip.track = track;
         clip.focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 .setAudioAttributes(SPEECH).setWillPauseWhenDucked(true)
@@ -494,10 +507,14 @@ final class DriverVoice {
     private void speechStarted(Playback clip) {
         if (reply != clip || clip.audible) return;
         clip.audible = true;
+        if (clip.id != null) {
+            played.add(clip.id);
+            if (played.size() > 256) played.remove(played.iterator().next());
+        }
         clip.isolated = isHeadphones(clip.track.getRoutedDevice());
         String startedAt = Instant.now().toString();
-        if (clip.id != null && clip.id.startsWith("coo-")) listener.onPlaybackStarted(clip.id, startedAt);
-        else if (clip.id != null) playbackLog.execute(() -> {
+        if (clip.id != null) listener.onPlaybackStarted(clip.id, startedAt);
+        if (clip.id != null && !clip.id.startsWith("coo-")) playbackLog.execute(() -> {
             try { api.markSpeechStarted(clip.id, startedAt); }
             catch (IOException failure) { Log.w("DriveCopilotVoice", "Could not record audio start"); }
         });
@@ -597,6 +614,7 @@ final class DriverVoice {
         volatile boolean started;
         volatile boolean isolated;
         boolean audible;
+        java.util.function.BooleanSupplier valid = () -> true;
         Future<?> work;
         AudioTrack track;
         AudioFocusRequest focus;
