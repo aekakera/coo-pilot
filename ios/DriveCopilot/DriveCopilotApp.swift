@@ -23,8 +23,16 @@ struct DriverHome: View {
     @State private var selected: DriverOrder?
     @State private var showNotices = false
     @State private var showDemand = false
+    @State private var showSakhaLetters = false
+    @State private var message = ""
+    @AppStorage("driver_appearance") private var appearance = "system"
 
-    private var palette: Palette { Palette(dark: scheme == .dark) }
+    private var palette: Palette {
+        Palette(dark: appearance == "dark" || appearance == "night" || (appearance == "system" && scheme == .dark),
+                night: appearance == "night")
+    }
+
+    private func t(_ text: String) -> String { localized(text, model.language) }
 
     var body: some View {
         TabView(selection: $tab) {
@@ -34,35 +42,35 @@ struct DriverHome: View {
                         summary(state)
                         if !state.demand.isEmpty {
                             Button { showDemand = true } label: {
-                                Label("Спрос по зонам", systemImage: "map")
+                                Label(t("Спрос по зонам"), systemImage: "map")
                                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                             }
                             .buttonStyle(.bordered)
                         }
                         if state.orders.isEmpty {
-                            Text("Заказов пока нет").foregroundStyle(.secondary)
+                            Text(t("Заказов пока нет")).foregroundStyle(.secondary)
                         }
                         ForEach(state.orders) { order in
                             orderCard(order, recommended: order.id == state.recommendation?.id)
                         }
                     }
                 }
-                .navigationTitle("Заказы")
+                .navigationTitle(t("Заказы"))
                 .toolbar {
                     Button { showNotices = true } label: {
                         Image(systemName: "bell")
                     }
-                    .accessibilityLabel("Уведомления")
+                    .accessibilityLabel(Text(t("Уведомления")))
                 }
             }
-            .tabItem { Label("Заказы", systemImage: "list.bullet") }
+            .tabItem { Label(t("Заказы"), systemImage: "list.bullet") }
             .tag(DriverTab.orders)
 
             NavigationStack {
                 screen { assistant }
-                    .navigationTitle("Помощник")
+                    .navigationTitle(t("Копилот"))
             }
-            .tabItem { Label("Помощник", systemImage: "mic") }
+            .tabItem { Label(t("Копилот"), systemImage: "waveform") }
             .tag(DriverTab.voice)
 
             NavigationStack {
@@ -71,7 +79,7 @@ struct DriverHome: View {
                         summary(state)
                         ForEach(Array(state.history.reversed().enumerated()), id: \.offset) { item in
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(item.element.speaker == "driver" ? "Вы" : "Помощник")
+                                Text(t(item.element.speaker == "driver" ? "Вы" : "Помощник"))
                                     .font(.caption).foregroundStyle(.secondary)
                                 Text(item.element.text)
                             }
@@ -80,26 +88,28 @@ struct DriverHome: View {
                             .background(palette.panel, in: RoundedRectangle(cornerRadius: 16))
                         }
                         if let file = model.logFile {
-                            ShareLink(item: file) { Label("Поделиться log.csv", systemImage: "square.and.arrow.up") }
+                            ShareLink(item: file) { Label(t("Поделиться log.csv"), systemImage: "square.and.arrow.up") }
                         } else {
                             Button { Task { await model.exportLog() } } label: {
-                                Label("Скачать log.csv", systemImage: "arrow.down.doc")
+                                Label(t("Скачать log.csv"), systemImage: "arrow.down.doc")
                             }
                         }
                     }
                 }
-                .navigationTitle("История смены")
+                .navigationTitle(t("История смены"))
             }
-            .tabItem { Label("История", systemImage: "clock") }
+            .tabItem { Label(t("История"), systemImage: "clock") }
             .tag(DriverTab.history)
 
             NavigationStack {
-                DriverSettings(model: model)
-                    .navigationTitle("Настройки")
+                DriverSettings(model: model, appearance: $appearance)
+                    .navigationTitle(t("Настройки"))
             }
-            .tabItem { Label("Ещё", systemImage: "slider.horizontal.3") }
+            .tabItem { Label(t("Ещё"), systemImage: "slider.horizontal.3") }
             .tag(DriverTab.settings)
         }
+        .environment(\.locale, Locale(identifier: model.language == .sakha ? "sah-RU" : "ru-RU"))
+        .preferredColorScheme(appearance == "system" ? nil : palette.dark ? .dark : .light)
         .tint(palette.accent)
         .task { await model.poll() }
         .onChange(of: phase) { state in
@@ -112,10 +122,12 @@ struct DriverHome: View {
             if code == AVAudioSession.InterruptionType.began.rawValue { model.cancelInput() }
         }
         .sheet(item: $selected) { order in
-            OrderDetails(order: order, palette: palette) { text in
+            OrderDetails(order: order, palette: palette, language: model.language) { text in
                 if await model.submit(text, orderId: order.id) { return nil }
                 return model.banner.isEmpty ? "Не удалось отправить команду." : model.banner
             }
+            .presentationDetents([.fraction(0.35), .medium, .large])
+            .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showNotices) {
             NavigationStack {
@@ -123,20 +135,20 @@ struct DriverHome: View {
                     if let notices = model.state?.notifications, !notices.isEmpty {
                         ForEach(notices) { order in orderCard(order, recommended: true) }
                     } else {
-                        Text("Уведомлений пока нет").foregroundStyle(.secondary)
+                        Text(t("Уведомлений пока нет")).foregroundStyle(.secondary)
                     }
                 }
-                .navigationTitle("Уведомления")
-                .toolbar { Button("Готово") { showNotices = false } }
+                .navigationTitle(t("Уведомления"))
+                .toolbar { Button(t("Готово")) { showNotices = false } }
             }
         }
         .sheet(isPresented: $showDemand) {
             NavigationStack {
                 List(model.state?.demand ?? []) { zone in
-                    LabeledContent(zoneName(zone.zone), value: zone.orders.map { String($0) } ?? "—")
+                    LabeledContent(zoneName(zone.zone, model.language), value: zone.orders.map { String($0) } ?? "—")
                 }
-                .navigationTitle("Спрос по зонам")
-                .toolbar { Button("Готово") { showDemand = false } }
+                .navigationTitle(t("Спрос по зонам"))
+                .toolbar { Button(t("Готово")) { showDemand = false } }
             }
         }
     }
@@ -145,15 +157,19 @@ struct DriverHome: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 if !model.banner.isEmpty {
-                    Text(model.banner)
+                    Text(t(model.banner))
                         .foregroundStyle(.red)
                         .accessibilityIdentifier("server.notice")
                 }
                 if model.state == nil {
                     if model.banner.isEmpty {
-                        ProgressView("Открываем смену…")
+                        VStack(alignment: .leading, spacing: 12) {
+                            ProgressView(t("Открываем смену…"))
+                            RoundedRectangle(cornerRadius: 12).fill(palette.panel).frame(height: 76)
+                                .accessibilityHidden(true)
+                        }
                     } else {
-                        Button("Повторить") { Task { await model.refresh() } }
+                        Button(t("Повторить")) { Task { await model.refresh() } }
                     }
                 }
                 content()
@@ -162,6 +178,7 @@ struct DriverHome: View {
             .padding(.vertical, 12)
         }
         .background(palette.background)
+        .scrollDismissesKeyboard(.interactively)
         .refreshable { await model.refresh() }
     }
 
@@ -169,13 +186,13 @@ struct DriverHome: View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(state.stats.earnings.map(rubles) ?? "—").font(.system(.title2, design: .default, weight: .bold))
-                Text("За смену · \(state.stats.completed) поездок").font(.caption).foregroundStyle(.secondary)
+                Text("\(t("За смену")) · \(t("Поездок")) \(state.stats.completed)").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             Button {
                 Task { await model.playback(state.playing ? "pause" : "play") }
             } label: {
-                Label(state.playing ? "На линии" : "Запустить", systemImage: state.playing ? "pause.fill" : "play.fill")
+                Label(t(state.playing ? "На линии" : "Запустить"), systemImage: state.playing ? "pause.fill" : "play.fill")
                     .font(.subheadline.weight(.semibold))
                     .frame(minHeight: 44)
             }
@@ -196,15 +213,15 @@ struct DriverHome: View {
                     .monospacedDigit()
                 Spacer()
                 if recommended {
-                    Text("Совет помощника").font(.caption.weight(.semibold))
+                    Text(t("Совет помощника")).font(.caption.weight(.semibold))
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .foregroundStyle(palette.accent)
                         .background(palette.soft, in: Capsule())
                 }
             }
-            RouteText(order: order)
+            RouteText(order: order, language: model.language)
             HStack {
-                Button(order.decision == nil ? "Принять" : "Решение записано") {
+                Button(t(order.decision == nil ? "Принять" : "Решение записано")) {
                     Task { await model.submit("Бери", orderId: order.id) }
                 }
                 .buttonStyle(DriverActionStyle(palette: palette))
@@ -222,7 +239,7 @@ struct DriverHome: View {
                         .frame(width: 48, height: 48)
                         .background(palette.background, in: RoundedRectangle(cornerRadius: 12))
                 }
-                .accessibilityLabel("Детали заказа")
+                .accessibilityLabel(Text(t("Детали заказа")))
             }
         }
         .padding(14)
@@ -236,8 +253,8 @@ struct DriverHome: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)
                     .background(palette.soft, in: RoundedRectangle(cornerRadius: 16))
-            } else if let order = model.state?.recommendation {
-                orderCard(order, recommended: true)
+            } else {
+                Text(t("Чем помочь?")).font(.headline)
             }
             if !model.caption.isEmpty || !model.transcript.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
@@ -252,7 +269,8 @@ struct DriverHome: View {
                 .padding(14)
                 .background(palette.panel, in: RoundedRectangle(cornerRadius: 14))
             }
-            VStack(spacing: 10) {
+            if model.language == .russian {
+              VStack(spacing: 10) {
                 Button { model.toggleRecording() } label: {
                     Image(systemName: model.voiceState == .recording ? "stop.fill" : "mic.fill")
                         .font(.system(size: 27, weight: .semibold))
@@ -265,9 +283,39 @@ struct DriverHome: View {
                 Text(model.voiceState == .reply ? "Помощник отвечает" : "Нажмите, чтобы говорить")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+              }
+              .frame(maxWidth: .infinity)
+              .padding(.vertical, 24)
+            } else {
+                Text(t("Якутский доступен в чате."))
+                    .font(.footnote).foregroundStyle(.secondary)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 28)
+            TextField(t("Сообщение"), text: $message, axis: .vertical)
+                .textFieldStyle(.roundedBorder)
+                .lineLimit(1...4)
+                .autocorrectionDisabled(model.language == .sakha)
+            if model.language == .sakha {
+                DisclosureGroup(t("Буквы саха тыла"), isExpanded: $showSakhaLetters) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 5), spacing: 5) {
+                        ForEach(Array("ҔҤӨҺҮҕҥөһү"), id: \.self) { letter in
+                            Button(String(letter)) {
+                                if message.count < 240 { message.append(letter) }
+                            }
+                            .buttonStyle(.bordered)
+                            .frame(minHeight: 44)
+                        }
+                    }
+                    .padding(.top, 8)
+                }
+            }
+            Button(t("Отправить")) {
+                Task {
+                    let sent = message
+                    if await model.ask(sent), message == sent { message = "" }
+                }
+            }
+            .buttonStyle(DriverActionStyle(palette: palette))
+            .disabled(model.busy || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .disabled(model.state == nil)
     }
@@ -276,12 +324,14 @@ struct DriverHome: View {
 private struct OrderDetails: View {
     let order: DriverOrder
     let palette: Palette
+    let language: DriverLanguage
     let submit: (String) async -> String?
     @Environment(\.dismiss) private var dismiss
     @State private var bid = ""
     @State private var editingBid = false
     @State private var sending = false
     @State private var problem = ""
+    private func t(_ text: String) -> String { localized(text, language) }
 
     private var validAmount: Int? {
         guard let value = Int(bid), (1...100_000).contains(value) else { return nil }
@@ -293,31 +343,31 @@ private struct OrderDetails: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(rubles(order.price)).font(.system(.largeTitle, design: .default, weight: .bold))
-                    RouteText(order: order)
+                    RouteText(order: order, language: language)
                     if !problem.isEmpty { Text(problem).foregroundStyle(.red) }
                     if !order.reasons.isEmpty {
                         Text(order.reasons.joined(separator: " · ")).foregroundStyle(.secondary)
                     }
                     if let map = OrderMap(order) { map.frame(height: 190).clipShape(RoundedRectangle(cornerRadius: 14)) }
                     if let proposed = order.bid {
-                        LabeledContent("Рекомендация", value: rubles(proposed))
+                        LabeledContent(t("Рекомендация"), value: rubles(proposed))
                             .padding(14).background(palette.soft, in: RoundedRectangle(cornerRadius: 12))
                     }
                     if editingBid {
-                        TextField("Сумма ставки", text: $bid).keyboardType(.numberPad)
+                        TextField(t("Сумма ставки"), text: $bid).keyboardType(.numberPad)
                             .font(.title2.weight(.bold))
                             .padding(12).background(palette.panel, in: RoundedRectangle(cornerRadius: 12))
-                        Button("Записать ставку") {
+                        Button(t("Записать ставку")) {
                             guard let amount = validAmount else { return }
                             send("Ставь \(amount)")
                         }
                         .buttonStyle(DriverActionStyle(palette: palette))
                         .disabled(validAmount == nil || sending)
                     } else if order.decision == nil {
-                        Button("Принять за \(rubles(order.price))") { send("Бери") }
+                        Button(t("Принять за") + " " + rubles(order.price)) { send("Бери") }
                             .buttonStyle(DriverActionStyle(palette: palette))
                             .disabled(sending)
-                        Button("Своя ставка") {
+                        Button(t("Своя ставка")) {
                             bid = String(order.bid ?? order.price)
                             editingBid = true
                         }
@@ -328,9 +378,9 @@ private struct OrderDetails: View {
                 .padding(18)
             }
             .background(palette.background)
-            .navigationTitle(editingBid ? "Ставка" : "Детали заказа")
+            .navigationTitle(t(editingBid ? "Ставка" : "Детали заказа"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Закрыть") { dismiss() } }
+            .toolbar { Button(t("Закрыть")) { dismiss() } }
         }
     }
 
@@ -346,12 +396,13 @@ private struct OrderDetails: View {
 
 private struct RouteText: View {
     let order: DriverOrder
+    let language: DriverLanguage
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Label(zoneName(order.fromZone), systemImage: "circle.fill")
-            Label(zoneName(order.toZone), systemImage: "mappin")
+            Label(zoneName(order.fromZone, language), systemImage: "circle.fill")
+            Label(zoneName(order.toZone, language), systemImage: "mappin")
             if let meters = order.pickupM {
-                Text("\((Double(meters) / 1000).formatted(.number.precision(.fractionLength(0...1)).locale(russian))) км до подачи")
+                Text("\((Double(meters) / 1000).formatted(.number.precision(.fractionLength(0...1)).locale(russian))) км · \(localized("До подачи", language))")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -395,21 +446,40 @@ private struct OrderMap: View {
 @MainActor
 private struct DriverSettings: View {
     @ObservedObject var model: DriverModel
+    @Binding var appearance: String
     @State private var fare = ""
     @State private var pickup = ""
+    private func t(_ text: String) -> String { localized(text, model.language) }
 
     var body: some View {
         Form {
             if !model.banner.isEmpty { Text(model.banner).foregroundStyle(.red) }
-            Section("Помощник") {
-                Toggle("Озвучивать ответы", isOn: $model.sound)
-                LabeledContent("Язык", value: "Русский")
+            Section(t("Приложение")) {
+                Picker(t("Язык"), selection: $model.language) {
+                    Text("Русский").tag(DriverLanguage.russian)
+                    Text("Саха тыла").tag(DriverLanguage.sakha)
+                }
+                Picker(t("Оформление"), selection: $appearance) {
+                    Text(t("Как в системе")).tag("system")
+                    Text(t("Светлое")).tag("light")
+                    Text(t("Тёмное")).tag("dark")
+                    Text(t("Ночное")).tag("night")
+                }
+            }
+            Section(t("Помощник")) {
+                if model.language == .russian { Toggle(t("Озвучивать ответы"), isOn: $model.sound) }
+                else { Text(t("Голос на саха тыла недоступен. Используйте чат.")).foregroundStyle(.secondary) }
+                if let connection = model.connection {
+                    LabeledContent("GigaChat", value: connection.status == "ready" ? connection.model ?? t("Подключён")
+                                   : t(connection.status == "offline" ? "Вне сети" : "Не настроен"))
+                }
+                Button(t("Проверить связь")) { Task { await model.checkCopilot() } }
             }
             if model.state != nil {
-                Section("Заказы") {
-                    TextField("Минимальная цена, ₽", text: $fare).keyboardType(.numberPad)
-                    TextField("До подачи, км", text: $pickup).keyboardType(.decimalPad)
-                    Button("Сохранить фильтры") {
+                Section(t("Заказы")) {
+                    TextField(t("Минимальная цена, ₽"), text: $fare).keyboardType(.numberPad)
+                    TextField(t("До подачи, км"), text: $pickup).keyboardType(.decimalPad)
+                    Button(t("Сохранить фильтры")) {
                         Task {
                             let distance = Double(pickup.replacingOccurrences(of: ",", with: "."))
                             await model.saveProfile(Int(fare) ?? 0, distance)
@@ -418,8 +488,8 @@ private struct DriverSettings: View {
                     .disabled(model.busy || (!fare.isEmpty && Int(fare) == nil)
                               || (!pickup.isEmpty && Double(pickup.replacingOccurrences(of: ",", with: ".")) == nil))
                 }
-                Section("Смена") {
-                    Button("Начать заново") { Task { await model.playback("restart") } }
+                Section(t("Смена")) {
+                    Button(t("Начать заново")) { Task { await model.playback("restart") } }
                 }
             }
         }
@@ -427,16 +497,21 @@ private struct DriverSettings: View {
             fare = model.state?.profile.minFare.map { String($0) } ?? ""
             pickup = model.state?.profile.maxPickupKm.map { $0.formatted(.number.locale(russian)) } ?? ""
         }
+        .task { await model.checkCopilot() }
     }
 }
 
 private struct Palette {
     let dark: Bool
-    var accent: Color { dark ? Color(red: 0.54, green: 0.89, blue: 0.69) : Color(red: 0.07, green: 0.38, blue: 0.25) }
-    var onAccent: Color { dark ? Color(red: 0.05, green: 0.16, blue: 0.1) : .white }
-    var soft: Color { dark ? Color(red: 0.14, green: 0.27, blue: 0.2) : Color(red: 0.88, green: 0.96, blue: 0.91) }
-    var panel: Color { dark ? Color(red: 0.10, green: 0.14, blue: 0.11) : .white }
-    var background: Color { dark ? Color(red: 0.06, green: 0.09, blue: 0.07) : Color(red: 0.94, green: 0.96, blue: 0.94) }
+    let night: Bool
+    var accent: Color { dark ? Color(red: 0.588, green: 0.918, blue: 0.157) : Color(red: 0.078, green: 0.392, blue: 0.078) }
+    var onAccent: Color { dark ? Color(white: 0.118) : .white }
+    var soft: Color { dark ? Color(red: 0.235, green: 0.286, blue: 0.208) : Color(red: 0.91, green: 0.96, blue: 0.84) }
+    var panel: Color { dark ? Color(red: 0.184, green: 0.204, blue: 0.239) : .white }
+    var background: Color {
+        if night { return Color(red: 0.118, green: 0.141, blue: 0.149) }
+        return dark ? Color(red: 0.216, green: 0.235, blue: 0.275) : Color(red: 0.957, green: 0.961, blue: 0.969)
+    }
 }
 
 private struct DriverActionStyle: ButtonStyle {
@@ -454,4 +529,31 @@ private struct DriverActionStyle: ButtonStyle {
 
 private let russian = Locale(identifier: "ru_RU")
 private func rubles(_ value: Int) -> String { value.formatted(.number.locale(russian)) + " ₽" }
-private func zoneName(_ value: String?) -> String { value.map { "Зона " + $0 } ?? "Зона не указана" }
+private func zoneName(_ value: String?, _ language: DriverLanguage) -> String {
+    value.map { localized("Зона", language) + " " + $0 } ?? localized("Зона не указана", language)
+}
+
+private let sakhaLabels: [String: String] = [
+    "Язык": "Тыл", "Настройки": "Туруоруулар", "Оформление": "Тас көстүү", "Приложение": "Бырагыраамма",
+    "Светлое": "Сырдык", "Тёмное": "Хараҥа", "Ночное": "Түүнҥү", "Как в системе": "Тэрил туруоруутунан",
+    "Заказы": "Сакаастар", "Заказов пока нет": "Сакаас суох", "Детали заказа": "Сакаас туһунан",
+    "Уведомления": "Биллэриилэр", "Уведомлений пока нет": "Биллэрии суох", "Помощник": "Көмөлөһөөччү",
+    "Копилот": "Копилот", "Чем помочь?": "Туохха көмөлөһүйүм?", "Буквы саха тыла": "Саха буукубалара",
+    "История": "История", "История смены": "Үлэ кэмэ историята", "Ещё": "Эбии",
+    "Смена": "Үлэ кэмэ", "За смену": "Үлэ кэмигэр", "Поездок": "Айаннар", "На линии": "Линияҕа",
+    "Готово": "Бүттэ", "Запустить": "Саҕалаа", "Начать заново": "Саҥаттан саҕалаа",
+    "Совет помощника": "Көмөлөһөөччү сүбэтэ", "Вы": "Эн", "Принять": "Ыл", "Принять за": "Ыл",
+    "Своя ставка": "Бэйэҥ сыанаҥ", "Записать ставку": "Сыананы суруй", "Сумма ставки": "Сыана",
+    "Ставка": "Сыана", "Закрыть": "Сап", "Повторить": "Хатылаа", "Сообщение": "Сурук", "Отправить": "Ыыт",
+    "Подключён": "Холбоммут", "Вне сети": "Ситим суох", "Не настроен": "Холбоно илик",
+    "Проверить связь": "Ситими бэрэбиэркэлээ", "Зона": "Сириилэ", "Зона не указана": "Сир бэлиэтэммэтэх",
+    "Минимальная цена, ₽": "Аҕыйах сыана, ₽", "Сохранить фильтры": "Талыыны бигэргэт",
+    "Рекомендация": "Сүбэ", "Решение записано": "Бэлиэтэннэ", "До подачи": "Кэлэр сиргэ диэри",
+    "До подачи, км": "Кэлэр сиргэ диэри, км", "Открываем смену…": "Үлэ кэмин аһабыт…",
+    "Спрос по зонам": "Сириилэринэн сакаастар", "Скачать log.csv": "log.csv хачайдаа",
+    "Якутский доступен в чате.": "Сахалыы суруйуҥ.",
+]
+
+private func localized(_ text: String, _ language: DriverLanguage) -> String {
+    language == .sakha ? sakhaLabels[text] ?? text : text
+}

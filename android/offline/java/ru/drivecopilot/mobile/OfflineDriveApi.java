@@ -6,8 +6,6 @@ import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
 
 import com.chaquo.python.PyObject;
-import com.chaquo.python.Python;
-import com.chaquo.python.android.AndroidPlatform;
 
 import java.io.File;
 import java.io.ByteArrayOutputStream;
@@ -44,20 +42,20 @@ final class OfflineDriveApi extends DriveApi {
 
     @Override boolean isLocal() { return true; }
     @Override void prepareSpeech(boolean withVoice) { speech.prepareInBackground(withVoice); }
-    @Override boolean hasMapKey() { return !mapSettings.getString("raster-key", "").isEmpty(); }
+    @Override String routingKey() { return mapSettings.getString("raster-key", ""); }
+    @Override boolean hasMapKey() { return !routingKey().isEmpty(); }
     @Override void setMapKey(String key) { mapSettings.edit().putString("raster-key", key).apply(); }
     private synchronized PyObject invoke(String operation, Object... values) throws IOException {
         try {
             if (replay == null) {
-                if (!Python.isStarted()) Python.start(new AndroidPlatform(context));
-                replay = Python.getInstance().getModule("device_replay").callAttr("DeviceReplay",
+                replay = OfflineApplication.python(context).getModule("device_replay").callAttr("DeviceReplay",
                         context.getFilesDir().getAbsolutePath());
             }
             return replay.callAttr(operation, values);
         } catch (RuntimeException | LinkageError error) {
             android.util.Log.w("DriveCopilot", "Local simulator failed: " + operation, error);
             throw new IOException(replay == null ? "Не удалось открыть смену на устройстве." :
-                    "Не удалось выполнить действие в симуляторе.");
+                    "Не удалось выполнить действие в учебной смене.");
         }
     }
 
@@ -68,7 +66,7 @@ final class OfflineDriveApi extends DriveApi {
             if (diagnostics != null && hasMapKey()) diagnostics.put("map_provider", "2gis");
             return value;
         } catch (JSONException error) {
-            throw new IOException("Симулятор вернул некорректный результат.");
+            throw new IOException("Учебная смена вернула ошибку.");
         }
     }
 
@@ -124,29 +122,7 @@ final class OfflineDriveApi extends DriveApi {
 
     @Override byte[] exportLog() throws IOException { return invoke("log").toString().getBytes(StandardCharsets.UTF_8); }
 
-    @Override byte[] mapTile(String tile) throws IOException {
-        String key = mapSettings.getString("raster-key", "");
-        if (key.isEmpty() || !tile.matches("\\d{1,2}/\\d{1,7}/\\d{1,7}")) throw new IOException("Карта 2ГИС недоступна.");
-        URL url = new URL("https://tile0.maps.2gis.com/v2/tiles/online_hd/" + tile + ".png?key=" + key);
-        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
-        connection.setInstanceFollowRedirects(false);
-        connection.setConnectTimeout(5000);
-        connection.setReadTimeout(6000);
-        connection.setRequestProperty("User-Agent", "DriveCopilot-Android/4.5");
-        try {
-            if (connection.getResponseCode() != 200) throw new IOException("Не удалось загрузить карту 2ГИС.");
-            try (InputStream input = connection.getInputStream(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-                byte[] block = new byte[8192];
-                for (int n; (n = input.read(block)) != -1;) {
-                    if (n > 512 * 1024 - output.size()) throw new IOException("Слишком большой тайл карты.");
-                    output.write(block, 0, n);
-                }
-                return output.toByteArray();
-            }
-        } finally {
-            connection.disconnect();
-        }
-    }
+    @Override public byte[] mapTile(String tile) throws IOException { return NativeMapNetwork.twoGisTile(tile, routingKey()); }
 
     @Override JSONObject importArchive(InputStream source, String name) throws IOException {
         File temporary = File.createTempFile("case-", ".zip", context.getCacheDir());
@@ -168,7 +144,7 @@ final class OfflineDriveApi extends DriveApi {
     }
 
     @Override String transcribe(byte[] wav, String provider) throws IOException { return speech.transcribe(wav); }
-    @Override String commandAfterWake(byte[] wav) throws IOException { return speech.commandAfterWake(wav); }
+    @Override String commandAfterWake(byte[] wav, String name) throws IOException { return speech.commandAfterWake(wav, name); }
     @Override byte[] synthesize(String text) throws IOException { return speech.synthesize(text, 0); }
     @Override byte[] synthesize(String text, int speaker) throws IOException { return speech.synthesize(text, speaker); }
     @Override boolean validateSpeech(String id) throws IOException { return invoke("validate_speech", id).toBoolean(); }

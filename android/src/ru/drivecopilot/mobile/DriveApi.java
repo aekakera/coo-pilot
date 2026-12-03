@@ -25,7 +25,7 @@ import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 
 /** Blocking client for the Drive Copilot API. Call from a worker thread. */
-class DriveApi {
+class DriveApi implements NativeMapNetwork.Tiles {
     interface DeviceProvider {
         DriveApi openDevice();
     }
@@ -75,10 +75,11 @@ class DriveApi {
 
     boolean isLocal() { return false; }
     void prepareSpeech(boolean withVoice) { }
-    String commandAfterWake(byte[] wav) throws IOException { return null; }
+    String commandAfterWake(byte[] wav, String name) throws IOException { return null; }
     byte[] synthesize(String text, int speaker) throws IOException { return synthesize(text); }
-    boolean hasMapKey() { return false; }
-    void setMapKey(String key) { throw new UnsupportedOperationException(); }
+    String routingKey() { return preferences == null ? "" : preferences.getString("raster-key", ""); }
+    boolean hasMapKey() { return !routingKey().isEmpty(); }
+    void setMapKey(String key) { preferences.edit().putString("raster-key", key).apply(); }
 
     JSONObject state() throws IOException {
         synchronized (sessionLock) {
@@ -98,7 +99,7 @@ class DriveApi {
             case "voice":
             case "accept":
             case "command": return jsonRequest("scene/" + action, payload);
-            default: throw new IOException("Неизвестное действие демосцены.");
+            default: throw new IOException("Неизвестное действие тренировки.");
         }
     }
 
@@ -132,7 +133,13 @@ class DriveApi {
         return jsonRequest("model", null);
     }
 
-    byte[] mapTile(String key) throws IOException {
+    @Override public String tileCacheScope() {
+        String directKey = routingKey();
+        return directKey.isEmpty() ? "2gis-proxy@" + base : "2gis-device@" + base + "/" + directKey.hashCode();
+    }
+
+    @Override public byte[] mapTile(String key) throws IOException {
+        if (hasMapKey()) return NativeMapNetwork.twoGisTile(key, routingKey());
         return request("map/tiles/" + key + ".png?hd=1", null, "image/png", 512 * 1024, 10_000).body;
     }
 
@@ -235,7 +242,7 @@ class DriveApi {
         }
         JSONObject initialState = parseJson(start.body);
         String established = start.cookieHeader.isEmpty() ? stored : start.cookieHeader;
-        if (established.isEmpty()) throw new IOException("Сервер не открыл демосмену.");
+        if (established.isEmpty()) throw new IOException("Сервер не открыл учебную смену.");
         saveSession(new Session(established));
         return initialState;
     }
@@ -293,7 +300,7 @@ class DriveApi {
         } catch (IOException ignored) {
             // Proxies can return HTML error pages.
         }
-        if (status == 401) return "Сервер требует вход. Выберите адрес открытой демосмены.";
+        if (status == 401) return "Сервер требует вход. Проверьте адрес учебной смены.";
         if (status >= 500) return "Сервер недоступен. Попробуйте ещё раз.";
         return "Сервер отклонил запрос (" + status + ").";
     }

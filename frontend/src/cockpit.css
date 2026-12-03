@@ -41,10 +41,27 @@
 .cockpit-data { display: grid; align-content: center; gap: 8px }
 .cockpit-data .stats-strip { grid-template-columns: .8fr .8fr 1.3fr }
 
-.view-assistant .driver-assistant { min-height: 0; padding-top: 10px }
+.view-assistant .driver-assistant { min-height: 0; padding-top: 12px }
+.view-assistant { background: radial-gradient(ellipse at 50% 34%, var(--soft-green), transparent 49%), var(--background) }
 .assistant-intro { display: grid; justify-items: center; gap: 12px; padding: clamp(22px, 5vh, 38px) 0 24px; text-align: center }
+.driver-assistant .assistant-intro { min-height: clamp(184px, 49dvh, 420px); align-content: center; padding: 14px 0 }
+.driver-assistant .assistant-intro[data-thread=true] { min-height: 0; padding-block: 12px 0 }
+.assistant-orb {
+  display: grid; place-items: center; position: relative; width: clamp(108px, 34vw, 148px); aspect-ratio: 1;
+  border: 1px solid var(--green-line); border-radius: 50%; color: var(--accent-ink);
+  background: radial-gradient(circle at 35% 25%, var(--soft-green), var(--surface) 74%);
+}
+.assistant-orb::after { content: ''; position: absolute; inset: -9px; border: 1px solid var(--green-line); border-radius: inherit; opacity: .48; }
+.assistant-intro[data-thread=true] .assistant-orb { width: 58px }
+.assistant-intro[data-thread=true] .assistant-orb::after { display: none }
+.assistant-intro[data-thread=true] .assistant-orb svg { width: 24px; height: 24px }
+.assistant-intro[data-listening=true] .assistant-orb, .assistant-intro[data-speaking=true] .assistant-orb { background: var(--accent); color: var(--on-accent) }
+.assistant-intro[data-listening=true] .assistant-orb::after { animation: orb-breathe 1.8s ease-in-out infinite }
+.assistant-intro[data-speaking=true] .assistant-orb > svg { animation: orb-breathe .95s ease-in-out infinite }
+@keyframes orb-breathe { 50% { transform: scale(1.11); opacity: .75 } }
 .assistant-symbol { display: grid; place-items: center; width: 55px; aspect-ratio: 1; border-radius: 19px; background: var(--soft-green); color: var(--accent-ink) }
 .driver-app .assistant-intro h2 { font-size: clamp(23px, 6vw, 28px); letter-spacing: -.039em }
+.assistant-live-label { margin: 0; color: var(--muted); font-size: 13px }
 .driver-assistant .assistant-thread { padding: 14px 0 4px; gap: 12px }
 .driver-assistant .message { max-width: 89%; padding: 9px 13px; border-radius: 19px }
 .driver-assistant .assistant-message { background: var(--surface); border: 1px solid var(--quiet-line); border-top-left-radius: 7px }
@@ -52,7 +69,8 @@
 .message { display: grid; gap: 3px }
 .message > p { font-size: 15px; line-height: 1.45; overflow-wrap: anywhere }
 .assistant-dock { position: sticky; bottom: calc(57px + max(4px, env(safe-area-inset-bottom))); z-index: 5; background: var(--background); padding: 5px 12px 9px }
-.assistant-compose { display: grid; grid-template-columns: 44px minmax(0,1fr) 44px; align-items: center; gap: 5px; min-height: 55px; padding: 4px; border: 1px solid var(--line); border-radius: 30px; background: var(--surface); box-shadow: 0 3px 12px #182a1412 }
+.assistant-compose { display: grid; grid-template-columns: 44px minmax(0,1fr) 44px; align-items: center; gap: 8px; min-height: 56px; padding: 5px; border: 1px solid var(--line); border-radius: 28px; background: var(--surface) }
+.assistant-compose[data-text-only=true] { grid-template-columns: minmax(0,1fr) 44px; padding-inline-start: 12px }
 .assistant-compose:focus-within { border-color: var(--accent-ink) }
 .assistant-compose button { display: grid; place-items: center; min-height: 44px; border: 0; border-radius: 50%; background: var(--raised) }
 .assistant-compose .assistant-mic { background: var(--accent); color: var(--on-accent) }
@@ -85,7 +103,8 @@
 .earnings-chart figcaption { font-size: 14px; font-weight: var(--weight-title); margin-bottom: 8px }
 .earnings-bars { display: grid; grid-auto-columns: minmax(0,1fr); grid-auto-flow: column; align-items: end; gap: 3px; min-height: 95px; border-bottom: 1px solid var(--line) }
 .earnings-bars > div { height: 95px; display: grid; align-items: end; justify-items: center }
-.earnings-bars i { width: 100%; max-width: 50px; height: var(--bar-height); transform-origin: bottom; animation: chart-in 260ms var(--ease) both; background: var(--accent); border-radius: 3px 3px 0 0 }
+.finance-cost-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; align-items: end; width: 100%; height: 100% }
+.earnings-bars i { width: 100%; max-width: 50px; height: var(--bar-size); transform-origin: bottom; animation: chart-in 260ms var(--ease) both; background: var(--accent); border-radius: 3px 3px 0 0 }
 @keyframes chart-in { from { transform: scaleY(0) } to { transform: scaleY(1) } }
 .earnings-dates { display: flex; justify-content: space-between; padding-top: 5px; font-size: 11px; color: var(--muted) }
 .report-expenses, .report-advice { display: flex; align-items: center; gap: 10px; justify-content: space-between; background: var(--surface); border: 1px solid var(--quiet-line); padding: 12px; border-radius: 15px; min-width: 0 }
@@ -104,5 +123,29 @@
 .report-details ol { list-style: none; padding: 0; margin: 0 }
 .report-details li { display: flex; justify-content: space-between; gap: 8px; padding: 9px 0; border-top: 1px solid var(--quiet-line); font-size: 13px }
 .report-details li small, .report-details > p { display: block; color: var(--muted); font-size: 12px; margin-bottom: 9px }
+.finance-breakdown { margin: 0 0 10px }
+.finance-breakdown > div { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid var(--quiet-line) }
+.finance-breakdown dd { margin: 0; font-variant-numeric: tabular-nums }
+.finance-legend { display: flex; flex-wrap: wrap; gap: 5px 16px; color: var(--muted); font-size: 12px; margin-bottom: 7px }
+.finance-legend span::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 5px; background: var(--accent) }
+.finance-legend span + span::before, .finance-cost-pair i + i { background: var(--muted) }
+.finance-week-day, .finance-week-amount { display: none }
+@media (max-width: 740px) {
+  .earnings-chart[data-week=true] .earnings-bars {
+    display: grid; grid-auto-flow: row; grid-auto-rows: minmax(22px, auto); border: 0;
+  }
+  .earnings-chart[data-week=true] .earnings-bars > div {
+    display: grid; grid-template-columns: 39px minmax(22px, 1fr) 68px; gap: 8px; align-items: center; height: auto;
+  }
+  .earnings-chart[data-week=true] .finance-cost-pair { grid-template-columns: 1fr; align-content: center; gap: 3px }
+  .earnings-chart[data-week=true] .finance-cost-pair i { width: var(--bar-size); max-width: none; height: 4px; border-radius: 4px; animation: none }
+  .earnings-chart[data-week=true] :is(.finance-week-day, .finance-week-amount) { display: block; font-size: 11px; font-variant-numeric: tabular-nums }
+  .earnings-chart[data-week=true] .finance-week-amount { justify-self: end }
+  .earnings-chart[data-week=true] .earnings-dates { display: none }
+}
+.report-details summary .finance-due { color: var(--warning) }
+.maintenance-form { padding-inline: 0 }
+.expenses-form select, .driver-setting select { min-width: 0; max-width: 100%; min-height: 44px }
+.offline-driver .report { padding-top: 12px }
 @media (max-width: 1000px) { .cockpit-summary { grid-template-columns: 1fr } }
 @media (max-width: 365px) { .shift-brief { padding-inline: 10px } }

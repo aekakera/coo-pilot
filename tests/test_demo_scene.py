@@ -36,7 +36,7 @@ def test_random_offers_and_default_sixty_second_trip_follow_scene_clock():
 
 
 def test_scene_live_edits_authorize_speech_and_keep_archived_logs_separate(tmp_path, monkeypatch):
-    async def speak(text, lang):
+    async def speak(text, lang='ru'):
         return b'wave'
 
     monkeypatch.setattr(ai, 'synthesize', speak)

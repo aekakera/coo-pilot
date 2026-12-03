@@ -8,14 +8,13 @@
   flex-direction: column;
   padding-top: env(safe-area-inset-top);
 }
-.driver-header { padding: 10px 16px 9px; display: flex; gap: 8px; align-items: center; min-height: 63px; background: var(--surface) }
-.driver-header h1 { font: var(--weight-title) clamp(26px, 6.5vw, 32px)/1.1 var(--display-font); letter-spacing: -.028em; flex: 1 }
+.driver-header { padding: 12px 16px; display: flex; gap: 8px; align-items: center; min-height: 68px; background: var(--surface); border-bottom: 1px solid var(--quiet-line) }
+.driver-header h1 { font: var(--weight-title) clamp(23px, 6vw, 30px)/1.12 var(--display-font); letter-spacing: -.028em; flex: 1; min-width: 0; overflow-wrap: anywhere }
 .driver-header button, .voice-control button, .typed-command button {
   display: grid; place-items: center; border: 0; background: var(--raised);
   border-radius: 14px; min-height: 44px; min-width: 44px; position: relative;
 }
 .driver-header button i { position: absolute; width: 8px; height: 8px; border-radius: 50%; background: var(--accent-ink); top: 7px; right: 7px; box-shadow: 0 0 0 2px var(--raised) }
-.driver-header .driver-ai-shortcut { display: inline-flex; gap: 6px; align-items: center; padding-inline: 11px; color: var(--accent-ink); background: var(--soft-green); border-radius: 22px; font-size: 13px; font-weight: var(--weight-emphasis) }
 .driver-body { flex: 1; padding: 0 16px 22px; min-width: 0 }
 .view-orders .driver-body, .view-offer .driver-body { padding-top: 9px }
 .driver-summary { display: grid; grid-template-columns: minmax(0,1fr) auto; background: var(--surface); border-bottom: 1px solid var(--quiet-line); margin: 0 -16px; padding: 3px 16px 9px }
@@ -28,29 +27,35 @@
 .driver-switch::after { content: ''; display: block; width: 19px; height: 19px; border-radius: 50%; background: var(--muted) }
 [aria-checked=true] > .driver-switch { background: var(--accent); border-color: var(--accent) }
 [aria-checked=true] > .driver-switch::after { transform: translateX(17px); background: var(--on-accent) }
-.feed-map { margin-bottom: 10px }
-.feed-map .driver-map { border-radius: 24px; overflow: hidden }
-.feed-map .map-compact .map-canvas { height: 160px }
-.feed-sheet { position: relative }
-.driver-caption { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 0 5px }
+.feed-sheet { display: grid; gap: 12px }
+.driver-caption { display: flex; justify-content: space-between; align-items: center; gap: 8px }
 .driver-caption h2 { display: flex; align-items: center; gap: 8px }
 .driver-caption h2 span, .driver-caption button { border: 0; border-radius: 12px; color: var(--muted); background: var(--raised); font-size: 12px; font-weight: 650 }
 .driver-caption h2 span { padding: 3px 7px; min-width: 24px; text-align: center }
 .driver-caption button { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 10px }
-.driver-feed { display: grid; gap: 10px }
-.driver-ticket { padding: 13px 14px; border: 1px solid var(--quiet-line); border-radius: 23px; background: var(--surface); text-align: left }
+.driver-feed { display: grid; gap: 12px }
+.driver-ticket { padding: 14px 16px; border: 1px solid var(--quiet-line); border-radius: 22px; background: var(--surface); text-align: left }
 .ticket-price { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px }
 .ticket-price > strong { font-size: 34px; line-height: 1; font-weight: var(--weight-value); letter-spacing: -.028em }
 .ticket-price > span { font-size: 11px; font-weight: 620; color: var(--muted) }
 .ticket-price > .ticket-recommended { background: var(--soft-green); color: var(--accent-ink); padding: 6px 9px; border-radius: 8px }
-.driver-route { display: grid; gap: 2px; margin: 6px 0 7px; position: relative }
-.driver-route > span { padding-left: 21px; font-size: 15px; line-height: 1.4; position: relative }
-.driver-route > span::before { content: ''; width: 8px; height: 8px; border: 2px solid var(--muted); border-radius: 50%; background: var(--surface); position: absolute; left: 4px; top: 6px }
-.driver-route > span:first-child::before { border-color: var(--accent-ink); background: var(--accent-ink) }
-.driver-route::before { content: ''; position: absolute; left: 7px; width: 2px; top: 10px; bottom: 12px; background: var(--line) }
+.driver-route { display: grid; gap: 8px; margin: 11px 0; position: relative }
+.driver-route > span { display: block; padding-left: 21px; font-size: 15px; line-height: 1.35; position: relative; overflow-wrap: anywhere }
+.driver-route > span > small { display: block; color: var(--muted); font-size: 11px; margin-bottom: 2px }
+.driver-route > span::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--accent-ink); position: absolute; left: 3px; top: .36em }
+.driver-route > span:first-child::before { background: var(--map-pickup) }
+.driver-route::before { content: ''; position: absolute; left: 7px; width: 1px; top: 11px; bottom: 12px; background: var(--line) }
 .pickup-line, .export-log { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted) }
 .pickup-line { margin-top: 8px }
-.ticket-actions, .offer-choice { display: flex; gap: 7px; margin-top: 9px }
+.ticket-actions { display: flex; gap: 8px; margin-top: 10px }
+.driver-app.view-offer { height: 100dvh; padding-bottom: 0 }
+.view-offer > .driver-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain }
+.offer-choice {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; flex: none;
+  padding: 10px 16px max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--quiet-line); background: var(--sidebar);
+}
+.offer-choice .driver-cta { grid-column: 1 / -1 }
+.view-offer .bid-details { margin: 0 0 10px }
 .ticket-actions button, .driver-cta, .offer-choice button, .voice-actions button, .bid-slider button {
   border: 1px solid transparent; border-radius: 13px; background: var(--raised);
   min-height: 46px; font-size: 14px; font-weight: var(--weight-emphasis); padding: 0 12px;
@@ -59,20 +64,20 @@
 .ticket-actions button:last-child { width: 46px; display: grid; place-items: center; padding: 0 }
 .driver-tabbar {
   --driver-tab-inset: 6px;
-  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); position: fixed; bottom: max(8px,env(safe-area-inset-bottom)); z-index: 6;
+  display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); position: fixed; bottom: max(8px,env(safe-area-inset-bottom)); z-index: 6;
   left: 50%; transform: translateX(-50%); width: min(440px,calc(100% - 24px)); isolation: isolate;
-  background: var(--sidebar); border: 1px solid var(--quiet-line); border-radius: 26px; box-shadow: 0 8px 28px #151e1729;
+  background: var(--sidebar); border: 1px solid var(--line); border-radius: 25px; box-shadow: 0 3px 14px #151e1717;
   padding: var(--driver-tab-inset);
 }
 .driver-tab-indicator {
   position: absolute; inset: var(--driver-tab-inset) auto var(--driver-tab-inset) var(--driver-tab-inset);
-  width: calc((100% - 2 * var(--driver-tab-inset)) / 3); border: 1.5px solid var(--accent-ink);
+  width: calc((100% - 2 * var(--driver-tab-inset)) / 4);
   background: var(--soft-green); border-radius: 17px; z-index: -1; pointer-events: none;
   transform: translateX(calc(var(--driver-selected) * 100%)); transition: transform .24s cubic-bezier(.2,.68,.22,1);
 }
 .driver-tabbar > button > span { color: var(--muted) }
-.driver-tabbar button { background: none; border: 1px solid transparent; border-radius: 16px; min-height: 54px; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted); font-weight: 550; transition: background-color .22s ease, border-color .22s ease, color .22s ease }
-.driver-tabbar button > span { width: 51px; height: 29px; display: grid; place-items: center; border-radius: 11px; border: 1px solid transparent }
+.driver-tabbar button { background: none; border: 1px solid transparent; border-radius: 16px; min-height: 52px; min-width: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted); font-weight: 550; transition: background-color .22s ease, border-color .22s ease, color .22s ease }
+.driver-tabbar button > span { min-height: 24px; display: grid; place-items: center }
 .driver-tabbar button:focus-visible { color: var(--accent-ink); border-color: var(--accent-ink) }
 @media (hover: hover) {
   .driver-tabbar button:hover { color: var(--accent-ink); border-color: var(--accent-ink) }
@@ -126,6 +131,16 @@
 .driver-setting, .driver-app .install-options > a, .driver-app .install-options summary { display: flex; align-items: center; gap: 10px; min-height: 51px; padding: 6px 5px; border: 0; border-bottom: 1px solid var(--quiet-line); background: transparent; width: 100%; text-align: left; font-size: 14px }
 .driver-setting > span { flex: 1 }
 .driver-setting > svg, .driver-app .install-options svg { color: var(--muted) }
+.sah-compose-options { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 5px 8px }
+.sah-compose-options p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.4 }
+.sah-compose-options > button { min-height: 44px }
+.sah-keyboard { grid-column: 1/-1; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px }
+.sah-keyboard button { min-height: 44px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; font-size: 19px }
+.view-driving .driver-body { display: grid; gap: 10px }
+.driving-route { pointer-events: none; overflow: hidden; border-radius: 18px }
+.driving-actions { display: grid; gap: 12px; padding: 14px; background: var(--surface); border: 1px solid var(--quiet-line); border-radius: 18px }
+.driving-actions .driver-cta { min-height: 64px; display: flex; justify-content: center; align-items: center; gap: 10px }
+.driving-actions > .button { min-height: 48px }
 .bid-view { display: grid; gap: 12px }
 .bid-passenger, .bid-advice { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 15px; border: 1px solid var(--line); font-size: 14px; border-radius: 15px; background: var(--raised) }
 .bid-passenger strong, .bid-advice strong { font-size: 20px; white-space: nowrap }
@@ -173,8 +188,7 @@
   .driver-app :is(.typed-command, .settings-form) input { font-size: 16px }
 }
 @media (max-width: 355px) {
-  .feed-map .map-compact .map-canvas { height: 119px }
-  .driver-ticket { padding-inline: 11px }
+  .driver-ticket { padding-inline: 12px }
 }
 
 .driver-app { padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
@@ -189,10 +203,10 @@ html:has(.driver-app) { scroll-padding-bottom: calc(82px + env(safe-area-inset-b
 .copilot-map .leaflet-bottom { bottom: 7px; }
 .copilot-map .map-message { position: absolute; left: 16px; top: 65px; z-index: 1; background: var(--surface); border-radius: 10px; }
 .copilot-top { position: absolute; inset: 16px 16px auto; display: flex; align-items: center; justify-content: space-between; pointer-events: none; }
-.copilot-top h1,.copilot-top > span { border-radius: 30px; padding: 10px 15px; box-shadow: 0 7px 24px #151e1722; }
+.copilot-top h1,.copilot-top > span { border-radius: 30px; padding: 10px 15px; }
 .copilot-top h1 { margin: 0; background: #1e1e1e; color: #fff; font-size: 20px; line-height: 1; letter-spacing: -.04em; }
 .copilot-top > span { background: var(--surface); display: flex; align-items: center; gap: 6px; font-size: 14px; }
-.copilot-shift { position: absolute; bottom: max(89px,calc(78px + env(safe-area-inset-bottom))); right: clamp(16px,9vw,128px); width: min(516px,calc(100% - 32px)); padding: 11px 22px 19px; border-radius: 28px; background: var(--surface); box-shadow: 0 12px 36px #151e1719; }
+.copilot-shift { position: absolute; bottom: max(89px,calc(78px + env(safe-area-inset-bottom))); right: clamp(16px,9vw,128px); width: min(516px,calc(100% - 32px)); padding: 12px 22px 18px; border: 1px solid var(--quiet-line); border-radius: 24px; background: var(--surface); }
 .copilot-handle { width: 42px; height: 4px; border-radius: 4px; background: var(--line); margin: 0 auto 16px; }
 .driver-app .copilot-shift h2 { font-size: clamp(24px,4vw,32px); margin: 0; letter-spacing: -.04em; }
 .copilot-shift p,.copilot-orders-note,.copilot-orders-empty p,.copilot-profile p { color: var(--muted); font-size: 14px; line-height: 1.45; }
@@ -206,8 +220,6 @@ html:has(.driver-app) { scroll-padding-bottom: calc(82px + env(safe-area-inset-b
 .copilot-shortcuts small,.copilot-source { font-size: 11px; color: var(--muted); }
 .copilot-shortcuts small { display: block; margin-top: 5px; }
 .copilot-source { display: block; margin-top: 12px; }
-.copilot-voice { position: fixed; z-index: 5; right: max(14px,env(safe-area-inset-right)); bottom: calc(91px + env(safe-area-inset-bottom)); width: 53px; height: 53px; border: 0; border-radius: 17px; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; box-shadow: 0 8px 25px #14641430; }
-.view-live .copilot-voice { bottom: calc(100px + env(safe-area-inset-bottom)); }
 .copilot-orders-empty { background: var(--raised); border-radius: 22px; padding: 21px; margin-top: 22px; text-align: center; }
 .driver-app:is(.view-my-orders,.view-profile) { background: var(--surface); }
 .copilot-orders-empty .assistant-symbol { margin: 0 auto 16px; }
@@ -218,6 +230,7 @@ html:has(.driver-app) { scroll-padding-bottom: calc(82px + env(safe-area-inset-b
 .copilot-profile input { width: 100%; border: 1px solid transparent; border-radius: 15px; min-height: 50px; padding: 0 14px; background: var(--raised); color: var(--ink); font: inherit; font-size: 16px; }
 .copilot-profile input:focus-visible { border-color: var(--accent-ink); }
 .copilot-profile > .driver-cta { margin-top: 8px; }
+.profile-shortcuts { margin-top: 16px; border-top: 1px solid var(--quiet-line) }
 .map-location-dialog { border: 0; border-radius: 27px; width: min(430px,calc(100% - 32px)); padding: 24px; background: var(--surface); color: var(--ink); text-align: center; box-shadow: 0 15px 46px #1e1e1e36; }
 .map-location-dialog::backdrop { background: #1e1e1e5c; backdrop-filter: blur(7px); }
 .map-location-badge { display: grid; place-items: center; width: 51px; height: 51px; margin: 0 auto 15px; border-radius: 17px; background: var(--soft-green); color: var(--accent-ink); }
@@ -232,11 +245,9 @@ html:has(.driver-app) { scroll-padding-bottom: calc(82px + env(safe-area-inset-b
 }
 @media(max-width:740px) {
   .copilot-shift { right: 12px; width: calc(100% - 24px); padding: 10px 14px 14px; }
-  .view-live .copilot-voice { bottom: calc(318px + env(safe-area-inset-bottom)); }
 }
 
 .view-live-demo > .driver-body { animation: none; }
-.view-live-demo .copilot-voice span { display: none; }
 .view-live-demo .demo-actions .demo-action-link { padding-inline: 0; }
 
 @media (min-width: 900px) {
@@ -265,7 +276,7 @@ html:has(.driver-app) { scroll-padding-bottom: calc(82px + env(safe-area-inset-b
   .view-live-demo .copilot-top { position: static; inset: auto; }
   .view-live-demo .copilot-top h1 { padding: 0; color: var(--ink); background: transparent; box-shadow: none; font-size: 30px; font-weight: var(--weight-title); }
   .view-live-demo .copilot-top .demo-tag { padding: 5px 9px; border-radius: 8px; background: var(--raised); box-shadow: none; font-size: 11px; }
-  .view-live-demo .copilot-shift { position: static; width: auto; padding: 0; margin: clamp(32px, 9vh, 80px) 0 28px; border-radius: 0; box-shadow: none; }
+  .view-live-demo .copilot-shift { position: static; width: auto; padding: 0; margin: clamp(32px, 9vh, 80px) 0 28px; border: 0; border-radius: 0; }
   .view-live-demo .copilot-handle { display: none; }
   .view-live-demo .copilot-shift h2 { font-size: 34px; }
   .view-live-demo .copilot-shift p { margin: 8px 0 20px; font-size: 15px; }
@@ -273,8 +284,6 @@ html:has(.driver-app) { scroll-padding-bottom: calc(82px + env(safe-area-inset-b
   .view-live-demo .demo-actions .demo-action-link { justify-content: space-between; width: 100%; min-height: 45px; border-top: 1px solid var(--quiet-line); color: var(--ink); }
   .view-live-demo .demo-actions .demo-action-link:hover { color: var(--accent-ink); }
   .view-live-demo .copilot-panel-footer { margin-top: auto; display: grid; gap: 13px; }
-  .view-live-demo .copilot-voice { position: static; display: flex; justify-content: flex-start; align-items: center; gap: 10px; padding: 0 12px; width: 100%; background: var(--soft-green); color: var(--accent-ink); box-shadow: none; font: inherit; font-weight: var(--weight-emphasis); }
-  .view-live-demo .copilot-voice span { display: inline; }
   .view-live-demo .driver-tabbar { position: relative; inset: auto; transform: none; width: 100%; box-shadow: none; border-radius: 18px; }
   .view-live-demo .driver-tabbar button[aria-current=page]:hover { border-color: transparent; }
 }

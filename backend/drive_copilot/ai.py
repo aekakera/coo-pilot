@@ -18,13 +18,14 @@ from pathlib import Path
 import httpx
 
 from .commands import parse_command, validate_command
-from .gigachat import GigaChat
+from .gigachat import GigaChat, configured_credentials
 
 
 LOGGER = logging.getLogger(__name__)
 GROQ_URL = 'https://api.groq.com/openai/v1'
 PROMPTS_DIR = Path(__file__).resolve().parents[2] / 'prompts'
 WARM_PHRASES = ('Заказ пропущен.', 'Заказ уже недоступен.', 'Фильтры сброшены.', 'Уведомления поставлены на паузу.')
+MAX_TTS_TEXT = 350
 MODEL_LOCKS = {provider: threading.Lock() for provider in ('zipformer', 'vosk', 'supertonic', 'vits', 'piper')}
 ZIPFORMER_FILES = ('encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt')
 SUPERTONIC_FILES = {
@@ -118,11 +119,12 @@ def provider_status() -> dict:
 
 
 def general_questions_available() -> bool:
-    return bool(os.getenv('GIGACHAT_AUTH_KEY', '').strip())
+    return bool(configured_credentials())
 
 
 def _gigachat_model() -> str:
-    return os.getenv('GIGACHAT_MODEL') or 'GigaChat-2'
+    model = os.getenv('GIGACHAT_MODEL', '').strip()
+    return model if model and model.lower() != 'auto' else 'GigaChat-2'
 
 
 def gigachat_problem(error: Exception) -> str:
@@ -148,7 +150,7 @@ class AssistantConnectionError(Exception):
 
 
 async def model_connection() -> dict:
-    key = os.getenv('GIGACHAT_AUTH_KEY', '').strip()
+    key = configured_credentials()
     if not key:
         return {'status': 'unconfigured', 'provider': None, 'model': None, 'local': False}
     model = _gigachat_model()
@@ -169,12 +171,12 @@ def _question_prompt() -> str:
     return (PROMPTS_DIR / 'general_questions.md').read_text(encoding='utf-8')
 
 
-async def _chat(messages, *, read_shift=False, timeout=6) -> dict:
-    key = os.getenv('GIGACHAT_AUTH_KEY', '').strip()
+async def _chat(messages, *, read_shift=False, timeout=6, max_tokens=160) -> dict:
+    key = configured_credentials()
     body = {
         'model': _gigachat_model(),
         'function_call': 'auto' if read_shift else 'none',
-        'messages': messages, 'temperature': 0.1, 'max_tokens': 160,
+        'messages': messages, 'temperature': 0.1, 'max_tokens': max_tokens,
     }
     if read_shift:
         body['functions'] = [READ_SHIFT]
@@ -227,6 +229,36 @@ async def assistant_message(text: str, *, read_shift: bool = False,
         if report_errors:
             raise AssistantConnectionError(error) from None
         return None, None
+
+
+async def driver_answer(messages: list[dict], *, qwen_key: str = "") -> str | None:
+    try:
+        async with asyncio.timeout(10):
+            if qwen_key:
+                response = await _client().post(
+                    "https://aeth.hvmforum.space/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {qwen_key}"},
+                    json={"model": "Qwen-3.8-27B-uncensored", "messages": messages,
+                          "max_tokens": 72, "temperature": 0.1,
+                          "chat_template_kwargs": {"enable_thinking": False}},
+                    follow_redirects=False,
+                )
+                response.raise_for_status()
+                reply = response.json()["choices"][0]["message"]
+            else:
+                try:
+                    reply = await _chat(messages, timeout=10, max_tokens=60)
+                except (httpx.ConnectError, httpx.ConnectTimeout, httpx.RemoteProtocolError):
+                    reply = await _chat(messages, timeout=10, max_tokens=60)
+        answer = _spoken_answer(reply)
+        if not answer:
+            return None
+        sentence = re.split(r'(?<=[.!?])\s+', answer, maxsplit=1)[0]
+        if len(sentence) <= 95:
+            return sentence
+        return (sentence[:94].rpartition(' ')[0] or sentence[:94]) + '…'
+    except _CHAT_FAILURES as error:
+        raise AssistantConnectionError(error) from None
 
 
 async def confirmed_reply(action: str, result: str) -> str | None:
@@ -492,8 +524,8 @@ def _espeak_wav(text: str) -> bytes:
 
 async def synthesize(text: str, lang: str = 'ru') -> bytes:
     text = text.strip()
-    if not text or len(text) > 180 or lang != 'ru':
-        raise VoiceError('Укажите язык и фразу длиной до 180 символов.', 400)
+    if not text or len(text) > MAX_TTS_TEXT or lang != 'ru':
+        raise VoiceError(f'Укажите русский текст длиной до {MAX_TTS_TEXT} символов.', 400)
     providers = provider_status()['tts']
     if not providers:
         raise VoiceError('Серверное озвучивание для выбранного языка не настроено.', 503)

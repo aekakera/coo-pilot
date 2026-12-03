@@ -4,7 +4,7 @@ import secrets
 import time
 from collections import OrderedDict, deque
 from hmac import compare_digest
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs
 from uuid import uuid4
 
 from starlette.requests import HTTPConnection, Request
@@ -12,6 +12,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from .main import create_app
+from .http_access import same_origin
 
 FORM = """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport"
 content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Вход · Drive Copilot</title>
@@ -34,6 +35,7 @@ class DemoAccess:
         self.attempts = deque()
         self.posts = deque()
         self.assistant_posts = deque()
+        self.voice_posts = deque()
 
     @staticmethod
     def set_access_cookie(response, ticket):
@@ -64,20 +66,24 @@ class DemoAccess:
                        and address in {"/api/state", "/api/assistant/session"})
         if public and session:
             self.sessions.move_to_end(ticket)
-        origin = conn.headers.get("origin")
-        cross_site = origin and urlsplit(origin).netloc != conn.headers.get("host")
+        cross_site = not same_origin(conn.headers)
         if ws:
             if not session or cross_site or address != "/api/ws":
                 return await send({"type": "websocket.close", "code": 1008})
         elif address in ("/api/import", "/docs", "/redoc", "/openapi.json"):
             return await JSONResponse({"detail": "Доступно на личном сервере."}, 403)(scope, receive, send)
+        elif public and (address == "/api/agent" or address.startswith("/api/agent/")) and not (
+            method == "GET" and address == "/api/agent/status"
+        ):
+            return await JSONResponse({"detail": "Копилот доступен в локальной или закрытой учебной смене."}, 403)(scope, receive, send)
         elif method == "POST":
             if cross_site:
                 return await JSONResponse({"detail": "Недопустимый источник."}, 403)(scope, receive, send)
             length = conn.headers.get("content-length", "")
             max_length = {
                 "/api/transcribe": 600_000, "/api/scene/editor": 16_384, "/api/assistant/question": 8192,
-            }.get(address, 4096) if session else 4096
+                "/api/coo/question": 32_768,
+            }.get(address, 4096) if session or (public and address == "/api/coo/question") else 4096
             if not length.isdigit() or int(length) > max_length:
                 return await JSONResponse({"detail": "Слишком большой запрос."}, 413)(scope, receive, send)
             if address == "/access":
@@ -91,7 +97,7 @@ class DemoAccess:
                     if not compare_digest(self.code, guess.encode()):
                         response = HTMLResponse(FORM.replace("<form ", "<p>Проверьте код доступа.</p><form "), 401)
                     elif len(self.sessions) >= 32 and not session:
-                        response = HTMLResponse("Лимит устройств этой демонстрации исчерпан.", 429)
+                        response = HTMLResponse("Лимит устройств этой смены исчерпан.", 429)
                     else:
                         ticket = conn.cookies["drive_access"] if session else secrets.token_urlsafe(32)
                         self.sessions.setdefault(ticket, uuid4().hex)
@@ -101,7 +107,9 @@ class DemoAccess:
                 return await response(scope, receive, send)
             if session and not self.allowed(self.posts, 180):
                 return await JSONResponse({"detail": "Повторите через минуту."}, 429)(scope, receive, send)
-            if session and address == "/api/assistant/question" and not self.allowed(self.assistant_posts, 24):
+            if session and address == "/api/coo/voice" and not self.allowed(self.voice_posts, 24):
+                return await JSONResponse({"detail": "Озвучивание занято. Повторите чуть позже."}, 429)(scope, receive, send)
+            if session and address in {"/api/assistant/question", "/api/coo/question", "/api/agent/run"} and not self.allowed(self.assistant_posts, 24):
                 return await JSONResponse({"detail": "Слишком много вопросов. Повторите через минуту."}, 429)(scope, receive, send)
         if new_session:
             ticket, session = secrets.token_urlsafe(32), uuid4().hex
@@ -112,7 +120,7 @@ class DemoAccess:
             if public and method in {"GET", "HEAD"} and not address.startswith("/api/"):
                 return await self.backend(scope, receive, send)
             if address.startswith("/api/"):
-                message = "Обновите страницу демосмены." if public else "Откройте приложение и введите код доступа."
+                message = "Обновите страницу учебной смены." if public else "Откройте приложение и введите код доступа."
                 response = JSONResponse({"detail": message}, 401)
             else:
                 response = HTMLResponse(FORM, headers={"Cache-Control": "no-store"})
@@ -134,4 +142,5 @@ class DemoAccess:
 def create_preview():
     public = os.getenv("DRIVE_DEMO_PUBLIC") == "1"
     code = None if public else os.environ.get("DRIVE_DEMO_CODE", "")
-    return DemoAccess(GZipMiddleware(create_app(demo_only=True), minimum_size=1024), code)
+    backend = create_app(demo_only=True)
+    return DemoAccess(GZipMiddleware(backend, minimum_size=1024), code)

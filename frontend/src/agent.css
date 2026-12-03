@@ -1,0 +1,54 @@
+.agent-controls {
+  display: grid;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--quiet-line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.agent-state, .agent-state > span, .agent-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.agent-state, .agent-actions { flex-wrap: wrap }
+.agent-state { justify-content: space-between; font-size: 13px }
+.agent-state > span { min-height: 32px }
+.agent-state > span > svg { color: var(--accent-ink) }
+.agent-actions .button { min-height: 48px; max-width: 100%; white-space: normal }
+.agent-actions .agent-stop {
+  background: var(--danger-bg);
+  border-color: var(--danger-line);
+  color: var(--warning);
+}
+.agent-stop:hover:not(:disabled) { border-color: var(--warning) }
+.agent-confirmation { display: grid; gap: 8px; padding: 8px 0; font-size: 14px; overflow-wrap: anywhere }
+.agent-log { border-top: 1px solid var(--quiet-line) }
+.agent-log summary, .agent-rules summary {
+  display: list-item;
+  align-content: center;
+  min-height: 48px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: var(--weight-emphasis);
+}
+.agent-log ol { display: grid; gap: 8px; max-height: 220px; overflow-y: auto; margin: 0 0 4px; padding: 0; list-style: none }
+.agent-log li { display: grid; gap: 2px; padding-bottom: 6px; border-bottom: 1px solid var(--quiet-line); font-size: 13px }
+.agent-log small { color: var(--muted) }
+.agent-settings .agent-mode-note { align-self: end; grid-column: auto }
+.agent-settings label.agent-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 48px;
+  color: var(--ink);
+}
+.agent-checkbox input[type=checkbox] { width: 18px; min-height: unset; height: 18px; margin: 0; accent-color: var(--accent-ink) }
+.agent-rules, .agent-reset { grid-column: 1 / -1 }
+.agent-rules { padding: 0 10px 0; border: 1px solid var(--line); border-radius: 12px }
+.agent-rules-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; padding-bottom: 10px }
+.agent-reset { display: grid; gap: 6px }
+.agent-error { color: var(--warning) }
+.agent-settings input:not([type=checkbox]), .agent-settings select { min-height: 48px }
+.demo-offers .driver-ticket[aria-current=true] { border-color: var(--accent-ink) }

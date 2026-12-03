@@ -34,10 +34,11 @@ interface InputOptions {
 
 interface OutputOptions {
   synthesize?: (text: string, signal: AbortSignal) => Promise<Blob>
+  speed?: number
 }
 
 interface SpeechOptions {
-  beforeStart?: () => boolean | Promise<boolean>
+  beforeStart?: (signal: AbortSignal) => boolean | Promise<boolean>
   onStart?: (iso: string) => void
   onEnd?: () => void
   onError?: (message: string) => void
@@ -423,9 +424,13 @@ export class VoiceInput {
   }
 }
 
+class AudioStartError extends Error {}
+
 export class VoiceOutput {
   private active: AbortController | null = null
   private readonly cache = new Map<string, Blob>()
+  private readonly player = new Audio()
+  private warmed = false
   private echoUntil = 0
 
   constructor(private readonly options: OutputOptions = {}) {}
@@ -436,6 +441,11 @@ export class VoiceOutput {
 
   warm(): void {
     window.speechSynthesis?.getVoices()
+    if (this.warmed || this.active) return
+    // Safari grants asynchronous playback to the same media element used in the gesture.
+    this.warmed = true
+    this.player.src = 'data:audio/wav;base64,UklGRiwAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQgAAAAAAAAAAAAAAA=='
+    void this.player.play().catch(() => { this.warmed = false })
   }
 
   stop(): void {
@@ -464,8 +474,15 @@ export class VoiceOutput {
     try {
       const blob = await this.audio(phrase, signal)
       if (signal.aborted) return false
-      if (blob) return await this.play(blob, signal, playback)
-      if ((options.beforeStart && !await options.beforeStart()) || signal.aborted) return false
+      if (blob) {
+        try {
+          return await this.play(blob, signal, playback)
+        } catch (error) {
+          if (!(error instanceof AudioStartError)) throw error
+          this.cache.delete(phrase)
+        }
+      }
+      if ((options.beforeStart && !await options.beforeStart(signal)) || signal.aborted) return false
       return await this.speakNative(phrase, signal, playback)
     } catch (error) {
       if (!signal.aborted) options.onError?.(error instanceof Error ? error.message : 'Озвучивание недоступно.')
@@ -479,8 +496,9 @@ export class VoiceOutput {
     if (!this.options.synthesize) return undefined
     if (this.cache.has(text)) return this.cache.get(text)
     try {
-      const blob = await this.options.synthesize(text, signal)
-      if (signal.aborted || !blob.size) return undefined
+      const request = AbortSignal.any([signal, AbortSignal.timeout(4200)])
+      const blob = await this.options.synthesize(text, request)
+      if (request.aborted || !blob.size) return undefined
       if (this.cache.size >= 12) this.cache.delete(this.cache.keys().next().value!)
       this.cache.set(text, blob)
       return blob
@@ -492,16 +510,19 @@ export class VoiceOutput {
   private play(blob: Blob, signal: AbortSignal, options: SpeechOptions): Promise<boolean> {
     return new Promise((resolve, reject) => {
       const url = URL.createObjectURL(blob)
-      const audio = new Audio(url)
+      const audio = this.player
+      const events = new AbortController()
       audio.preload = 'auto'
+      audio.playbackRate = this.options.speed ?? 1
       let started = false
       let finished = false
-      const timeout = window.setTimeout(() => finish(new Error('Озвучивание не запустилось. Проверьте настройки звука.')), 5000)
+      const timeout = window.setTimeout(() => finish(new AudioStartError('Озвучивание не запустилось. Проверьте настройки звука.')), 3300)
       const finish = (error?: Error) => {
         if (finished) return
         finished = true
         window.clearTimeout(timeout)
         signal.removeEventListener('abort', abort)
+        events.abort()
         audio.pause()
         audio.removeAttribute('src')
         URL.revokeObjectURL(url)
@@ -516,20 +537,25 @@ export class VoiceOutput {
         window.clearTimeout(timeout)
         started = true
         options.onStart?.(new Date().toISOString())
-      }, { once: true })
-      audio.addEventListener('ended', () => finish(), { once: true })
-      audio.addEventListener('error', () => finish(new Error('Не удалось воспроизвести ответ.')), { once: true })
+      }, { once: true, signal: events.signal })
+      audio.addEventListener('ended', () => finish(), { once: true, signal: events.signal })
+      audio.addEventListener('error', () => finish(started ? new Error('Воспроизведение прервалось.')
+        : new AudioStartError('Не удалось воспроизвести ответ.')), { once: true, signal: events.signal })
       const start = async () => {
         try {
-          const available = options.beforeStart ? await options.beforeStart() : true
+          const available = options.beforeStart ? await options.beforeStart(signal) : true
           if (!available || signal.aborted || finished) return finish()
-          await audio.play()
         } catch (error) {
-          finish(error instanceof Error ? error : new Error('Не удалось начать воспроизведение ответа.'))
+          return finish(error instanceof Error ? error : new Error('Не удалось проверить актуальность ответа.'))
+        }
+        try {
+          await audio.play()
+        } catch {
+          finish(new AudioStartError('Не удалось начать воспроизведение ответа.'))
         }
       }
-      if (audio.readyState >= 3) void start()
-      else audio.addEventListener('canplay', () => void start(), { once: true })
+      audio.addEventListener('canplay', () => void start(), { once: true, signal: events.signal })
+      audio.src = url
     })
   }
 
@@ -547,7 +573,7 @@ export class VoiceOutput {
       }
       const utterance = new SpeechSynthesisUtterance(text)
       utterance.lang = RUSSIAN
-      utterance.rate = 1.12
+      utterance.rate = this.options.speed ?? 1.12
       if (voice) utterance.voice = voice
       let started = false
       const timeout = window.setTimeout(() => {
