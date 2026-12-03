@@ -1,6 +1,7 @@
 param(
     [string]$Sdk = $env:ANDROID_HOME,
     [string]$Gradle,
+    [switch]$EmulatorAssistant,
     [string]$Output = '.runtime/android/DriveCopilot-Offline.apk'
 )
 $ErrorActionPreference = 'Stop'
@@ -14,6 +15,10 @@ New-Item -ItemType Directory -Force -Path "$stage/res/values",$assets,"$assets/m
 $manifest = Get-Content -LiteralPath "$repository/android/AndroidManifest.xml" -Raw -Encoding UTF8
 $manifest = $manifest.Replace(' package="ru.drivecopilot.mobile"', '').Replace('<application ', '<application android:name=".OfflineApplication" ')
 $manifest = $manifest -replace '(?m)^\s*<uses-sdk[^>]+/>\r?\n', ''
+if ($EmulatorAssistant) {
+    $manifest = $manifest.Replace('<application ', '<application android:networkSecurityConfig="@xml/coo_local_network" ')
+    $manifest = $manifest.Replace('<receiver ', '<meta-data android:name="coo.loopback" android:value="true"/><receiver ')
+}
 $manifest | Set-Content -LiteralPath "$stage/AndroidManifest.xml" -Encoding UTF8
 '<resources><string name="default_server">https://localhost</string><bool name="local_case_build">false</bool></resources>' |
     Set-Content -LiteralPath "$stage/res/values/server.xml" -Encoding UTF8
@@ -22,7 +27,7 @@ Copy-Item -LiteralPath "$repository/frontend/src/fonts/OFL.txt" -Destination "$a
 Copy-Item -LiteralPath "$repository/frontend/public/licenses/lucide.txt" -Destination "$assets/Lucide-LICENSE.txt"
 Copy-Item -LiteralPath "$repository/android/offline/python/device_replay.py" -Destination $python
 Copy-Item -LiteralPath "$repository/android/offline/python/assistant_relay.py" -Destination $python
-foreach ($module in '__init__.py','ai.py','analytics.py','commands.py','data.py','demo_scene.py','gigachat.py','rules.py','simulator.py') {
+foreach ($module in '__init__.py','ai.py','analytics.py','commands.py','data.py','demo_scene.py','finance_book.py','gigachat.py','rules.py','simulator.py') {
     Copy-Item -LiteralPath "$repository/backend/drive_copilot/$module" -Destination "$python/backend/drive_copilot"
 }
 New-Item -ItemType File -Force -Path "$python/backend/__init__.py" | Out-Null

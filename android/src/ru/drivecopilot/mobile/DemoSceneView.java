@@ -42,7 +42,8 @@ final class DemoSceneView {
     static void offers(DriverUi ui, LinearLayout body, JSONObject scene, Consumer<String> accept) {
         JSONArray offers = scene.optJSONArray("offers");
         if (offers == null || offers.length() == 0) {
-            ui.add(body, ui.text(scene.optBoolean("running") ? "Ждём следующий заказ…" : "Симуляция завершена", 18, ui.muted, false), 15);
+            ui.add(body, ui.text(ui.msg(scene.optBoolean("running")?R.string.driver_training_wait:R.string.driver_training_finished),
+                18, ui.muted, false), 15);
             return;
         }
         boolean available = scene.optJSONObject("trip") == null;
@@ -116,7 +117,7 @@ final class DemoSceneView {
             ui.add(meter, label, 0);
             progress = new ProgressBar(body.getContext(), null, android.R.attr.progressBarStyleHorizontal);
             progress.setMax(total);
-            progress.setContentDescription("Ход демо-поездки");
+            progress.setContentDescription(ui.msg(R.string.driver_training_progress));
             progress.setProgressTintList(ColorStateList.valueOf(ui.accentInk));
             LinearLayout.LayoutParams progressSpace = new LinearLayout.LayoutParams(DriverUi.MATCH, ui.dp(6));
             progressSpace.topMargin = ui.dp(7);

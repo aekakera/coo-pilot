@@ -1,0 +1,18 @@
+plugins { id 'com.android.application' version '9.4.1' }
+layout.buildDirectory = layout.projectDirectory.dir('../../.runtime/driver-orders-regression/build')
+android {
+    namespace 'ru.drivecopilot.mobile'
+    compileSdkVersion 'android-37.0'
+    defaultConfig {
+        applicationId 'ru.drivecopilot.orderscheck'
+        minSdk 26
+        targetSdk 35
+    }
+    sourceSets.main {
+        manifest.srcFile 'AndroidManifest.xml'
+        java.srcDirs = ['java','../../android/src']
+        java.includes = ['**/OrdersRegression.java','**/DriverOrders.java','**/DriverFinance.java',
+            '**/DriverLocale.java','**/SimulatedOfferSource.java']
+        res.srcDirs = ['../../android/res']
+    }
+}

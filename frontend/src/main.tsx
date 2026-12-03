@@ -2,6 +2,8 @@
 import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
+import { LocaleProvider } from './locale'
+import { OfflineDriver } from './OfflineDriver'
 import './theme.css'
 import './styles.css'
 import './offline.css'
@@ -19,14 +21,10 @@ function NetworkRoot() {
     }
   }, [])
   if (online) return <App />
-  return <main className="offline-view">
-    <img src="/icons/drive-192.png" width="64" height="64" alt=""/>
-    <h1>Нет подключения</h1>
-    <button className="button primary" onClick={() => window.location.reload()}>Проверить связь</button>
-  </main>
+  return <OfflineDriver retry={() => window.location.reload()}/>
 }
 
-createRoot(document.getElementById('root')!).render(<StrictMode><NetworkRoot /></StrictMode>)
+createRoot(document.getElementById('root')!).render(<StrictMode><LocaleProvider><NetworkRoot/></LocaleProvider></StrictMode>)
 
 if (import.meta.env.PROD && window.isSecureContext && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {

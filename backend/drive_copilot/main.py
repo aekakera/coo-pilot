@@ -3,32 +3,36 @@
 import asyncio
 import io
 import json
+import logging
 import os
 import re
-import struct
 from collections import OrderedDict
 from contextlib import asynccontextmanager, suppress
-from datetime import date
 from pathlib import Path
 from threading import RLock
 from typing import Literal
-from urllib.error import URLError
-from urllib.parse import urlencode
-from urllib.request import Request as TileRequest, urlopen
 from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
+import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import ai, analytics
+from . import ai
+from .agent_api import make_router as make_agent_router
+from .agent_core import AgentCore, safe_text
+from .agent_provider import AgentProviderError, GigaChatProvider
+from .coo_pilot import CooRequestLimits, router as coo_router
 from .commands import parse_command
 from .data import ROOT, DatasetError, Store
 from .demo_scene import SceneError
+from .finance_api import make_router as make_finance_router
+from .http_access import same_origin
+from .map_api import TwoGisMaps, make_router as make_map_router
 from .rules import Rules
 from .simulator import Replay, real_time
 
@@ -37,13 +41,15 @@ COOKIE = "drive_session"
 MAX_UPLOAD = 256_000_000
 DIST = ROOT / "frontend" / "dist"
 DEFAULT_DEMO_SHIFT = "102"
-RASTER_TILE_LIMIT = 512 * 1024
+ENV_AGENT_PROVIDER = object()
+LOG = logging.getLogger(__name__)
 ANDROID_DEMO_SOURCES = (
     'src/ru/drivecopilot/mobile/MainActivity.java', 'src/ru/drivecopilot/mobile/DemoSceneView.java',
     'src/ru/drivecopilot/mobile/DriveApi.java', 'src/ru/drivecopilot/mobile/DriverVoice.java',
     'src/ru/drivecopilot/mobile/DriverUi.java', 'src/ru/drivecopilot/mobile/NativeDriverMap.java',
-    'src/ru/drivecopilot/mobile/NativeMapNetwork.java',
+    'src/ru/drivecopilot/mobile/NativeMapNetwork.java', 'src/ru/drivecopilot/mobile/DriverLocale.java',
     'offline/java/ru/drivecopilot/mobile/OfflineDriveApi.java', 'offline/java/ru/drivecopilot/mobile/OfflineSpeech.java',
+    'res/values/driver_strings.xml', 'res/values-b+sah/driver_strings.xml',
 )
 
 
@@ -77,14 +83,8 @@ class Command(BaseModel):
 
 
 class AssistantQuestion(BaseModel, extra="forbid"):
-    text: str = Field(min_length=1, max_length=240)
+    text: str = Field(min_length=1, max_length=1000)
     dialogue: list[tuple[str, str]] = Field(default_factory=list, max_length=3)
-
-
-class Expenses(Selection):
-    day: date
-    fuel: int | None = Field(default=None, ge=0, le=100000)
-    other: int | None = Field(default=None, ge=0, le=100000)
 
 
 class SpeechStart(BaseModel):
@@ -92,7 +92,7 @@ class SpeechStart(BaseModel):
 
 
 class Synthesis(BaseModel):
-    text: str = Field(min_length=1, max_length=180)
+    text: str = Field(min_length=1, max_length=ai.MAX_TTS_TEXT)
     lang: Literal["ru"] = "ru"
 
 
@@ -124,14 +124,22 @@ def validate_real(value):
         raise HTTPException(422, "Некорректная метка фактического времени речи.") from exc
 
 
-def create_app(location: Path | None = None, *, demo_only: bool = False):
+def create_app(location: Path | None = None, *, demo_only: bool = False, agent_provider=ENV_AGENT_PROVIDER):
     sessions: OrderedDict[str, Replay] = OrderedDict()
     lock = RLock()
+
+    async def monitor_agent(core):
+        while True:
+            await asyncio.sleep(.8)
+            try:
+                await run_in_threadpool(core.monitor)
+            except Exception:
+                LOG.error("Driver agent could not check simulation events")
 
     @asynccontextmanager
     async def lifespan(app):
         app.state.store = Store(location or store_path())
-        app.state.store.import_data(ROOT / "data" / "demo", "Демонстрационная смена", demo=True)
+        app.state.store.import_data(ROOT / "data" / "demo", "Учебная смена", demo=True)
         dataset = "" if demo_only else os.getenv("DRIVE_CASE_DATASET", "").strip()
         shift_id = "" if demo_only else os.getenv("DRIVE_CASE_SHIFT", "").strip()
         if bool(dataset) != bool(shift_id):
@@ -139,23 +147,42 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
         app.state.initial_shift = app.state.store.select_shift(
             dataset or "demo", shift_id or DEFAULT_DEMO_SHIFT,
         )
-        app.state.raster_key = os.getenv("DRIVE_2GIS_RASTER_KEY", "").strip()
+        app.state.maps = TwoGisMaps()
         app.state.rules = Rules()
-        app.state.diagnostics = ai.provider_status() | {
-            "demo_only": demo_only,
-            "map_provider": "2gis" if app.state.raster_key else "osm",
-        }
+        app.state.diagnostics = ai.provider_status() | app.state.maps.diagnostics() | {"demo_only": demo_only}
+        app.state.fish_http = httpx.AsyncClient(timeout=httpx.Timeout(12, connect=4, pool=.5),
+                                                limits=httpx.Limits(max_connections=4, max_keepalive_connections=4))
+        app.state.coo_limits = CooRequestLimits()
+        app.state.agent_setup_error = None
+        provider = agent_provider
+        if provider is ENV_AGENT_PROVIDER:
+            try:
+                provider = GigaChatProvider.from_env()
+            except AgentProviderError as exc:
+                provider = None
+                app.state.agent_setup_error = exc.code
+                LOG.warning("Driver agent settings: %s", exc.code)
+        app.state.agent = AgentCore(provider, lock, sessions.get, project)
+        monitor = asyncio.create_task(monitor_agent(app.state.agent))
         warmup = asyncio.create_task(ai.prewarm())
         try:
             yield
         finally:
+            monitor.cancel()
+            with suppress(asyncio.CancelledError):
+                await monitor
             if not warmup.done():
                 warmup.cancel()
             with suppress(asyncio.CancelledError):
                 await warmup
+            await app.state.fish_http.aclose()
+            if provider is not None:
+                await provider.close()
             await ai.shutdown()
 
     app = FastAPI(title="Drive Copilot", lifespan=lifespan)
+
+    app.include_router(coo_router)
 
     def replay_for(request, response):
         key = request.cookies.get(COOKIE)
@@ -174,13 +201,41 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
     def project(replay):
         return replay.state(app.state.diagnostics)
 
+    def map_route_allowed(request):
+        with lock:
+            current = sessions.get(request.cookies.get(COOKIE))
+            return bool((current.shift if current else app.state.initial_shift)["demo"])
+
+    app.include_router(make_agent_router(lock, replay_for, validate_real))
+    app.include_router(make_finance_router(lock, replay_for))
+    app.include_router(make_map_router(map_route_allowed))
+
     @app.get("/api/health")
     def health():
         return {"status": "ok", "providers": app.state.diagnostics}
 
+    @app.get("/download/android", include_in_schema=False)
+    def android_download():
+        configured = os.getenv("DRIVE_ANDROID_APK_PATH", "").strip()
+        if configured:
+            apk = Path(configured)
+            if apk.suffix.lower() != ".apk" or not apk.is_file():
+                raise HTTPException(503, "Файл Android сейчас недоступен.")
+            return FileResponse(apk, media_type="application/vnd.android.package-archive", filename=apk.name)
+        return RedirectResponse("https://github.com/aekakera/drive-copilot/releases/latest/download/DriveCopilot.apk")
+
     @app.get("/api/model")
     async def model_connection():
         return await ai.model_connection()
+
+    @app.get("/api/agent/status")
+    async def agent_connection(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        provider = app.state.agent.provider
+        if isinstance(provider, GigaChatProvider):
+            return await provider.connection_status()
+        return {"status": "unconfigured", "provider": "GigaChat", "model": None, "local": False,
+                "code": app.state.agent_setup_error or "unconfigured", "functions": False, "streaming": False}
 
     @app.get("/api/assistant/session")
     def assistant_session():
@@ -198,30 +253,12 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
         if not text or any(len(prompt) > 240 or len(reply) > 180 for prompt, reply in question.dialogue):
             raise HTTPException(422, "Проверьте длину вопроса и сообщений.")
         try:
-            intent, answer = await ai.assistant_message(text, read_shift=True, dialogue=tuple(question.dialogue),
+            dialogue = tuple((safe_text(prompt), safe_text(reply)) for prompt, reply in question.dialogue)
+            intent, answer = await ai.assistant_message(safe_text(text), read_shift=True, dialogue=dialogue,
                                                         report_errors=True)
         except ai.AssistantConnectionError as error:
             raise HTTPException(error.status, error.server_message) from None
         return {"action": intent["action"] if intent else None, "answer": answer}
-
-    @app.get("/api/map/tiles/{zoom}/{x}/{y}.png", include_in_schema=False)
-    def map_tile(zoom: int, x: int, y: int, hd: bool = False):
-        key = app.state.raster_key
-        if not key or not (2 <= zoom <= 19 and 0 <= x < 2**zoom and 0 <= y < 2**zoom):
-            raise HTTPException(404, "Тайл карты недоступен.")
-        query = urlencode({"key": key})
-        tileset, size = ("online_hd", 512) if hd else ("online_sd", 256)
-        url = f"https://tile0.maps.2gis.com/v2/tiles/{tileset}/{zoom}/{x}/{y}.png?{query}"
-        try:
-            req = TileRequest(url, headers={"User-Agent": "DriveCopilot/1.0"})
-            with urlopen(req, timeout=6) as tile:
-                image = tile.read(RASTER_TILE_LIMIT + 1)
-            if (len(image) > RASTER_TILE_LIMIT or image[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
-                    or image[16:24] != struct.pack(">II", size, size)):
-                raise ValueError("Invalid raster tile")
-        except (URLError, OSError, ValueError):
-            raise HTTPException(502, "2ГИС не загрузил карту.") from None
-        return Response(image, media_type="image/png", headers={"Cache-Control": "private, max-age=300"})
 
     @app.get("/api/state")
     def state(request: Request, response: Response):
@@ -232,28 +269,10 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
     def shifts():
         return {"shifts": app.state.store.list_shifts("demo" if demo_only else None)}
 
-    @app.get("/api/analytics")
-    def analytics_report(request: Request, response: Response, period: Literal["day", "week", "month"] = "day"):
-        with lock:
-            replay = replay_for(request, response)
-            replay.tick()
-            return analytics.report(replay, period)
-
-    @app.post("/api/analytics/expenses")
-    def update_expenses(entry: Expenses, request: Request, response: Response,
-                        period: Literal["day", "week", "month"] = "day"):
-        with lock:
-            replay = replay_for(request, response)
-            replay.tick()
-            if (entry.dataset, entry.shift_id, entry.day) != (replay.shift["dataset"], replay.shift["shift_id"], replay.now.date()):
-                raise HTTPException(409, "Смена или дата изменились. Откройте расходы заново.")
-            analytics.save_expense(replay, entry.fuel, entry.other)
-            return analytics.report(replay, period)
-
     @app.post("/api/shift")
     def select_shift(selection: Selection, request: Request, response: Response):
         if demo_only and selection.dataset != "demo":
-            raise HTTPException(404, "Доступны демонстрационные смены.")
+            raise HTTPException(404, "Здесь доступны учебные смены.")
         try:
             shift = app.state.store.select_shift(selection.dataset, selection.shift_id)
         except DatasetError as exc:
@@ -363,12 +382,12 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
             run = scene.run_id
             dialogue = tuple(scene.dialogue)
         if intent is None and ai.general_questions_available():
-            intent, answer = await ai.assistant_message(text, read_shift=True, dialogue=dialogue)
+            intent, answer = await ai.assistant_message(safe_text(text), read_shift=True, dialogue=dialogue)
         with lock:
             if scene.run_id != run:
                 raise HTTPException(409, "Симуляция перезапустилась. Повторите запрос.")
             if answer:
-                scene.dialogue.append((text, answer))
+                scene.dialogue.append((safe_text(text), safe_text(answer)))
             result = scene.command(text, intent, answer or "GigaChat недоступен. Попробуйте ещё раз.", cmd.order_id,
                                    sessions.get(replay.session_id, replay).profile.cost_per_km)
             return result | {"source": "rules" if intent else "gigachat" if answer else "unavailable"}
@@ -421,7 +440,7 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
             replay = replay_for(request, response)
             intent = parse_command(text)
             demo = replay.shift["demo"]
-            if intent and (not connected or not demo):
+            if intent:
                 return replay.command(intent, text, cmd.order_id, driver_end) | {"source": "rules"}
             if not connected:
                 return replay.command(None, text, cmd.order_id, driver_end, general_answer=(
@@ -432,9 +451,7 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
             replay.tick()
             focus = replay.command_order()
             original_id = focus["order_id"] if focus else None
-        answer = None
-        if intent is None:
-            intent, answer = await ai.assistant_message(text, read_shift=True, dialogue=dialogue)
+        intent, answer = await ai.assistant_message(safe_text(text), read_shift=True, dialogue=dialogue)
         with lock:
             current = sessions.get(replay.session_id)
             if current is None or current.run_id != run_id:
@@ -442,21 +459,11 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
             order_id = cmd.order_id or original_id
             if intent is None:
                 if answer and demo:
-                    replay.dialogue.append((text, answer))
+                    replay.dialogue.append((safe_text(text), safe_text(answer)))
                 return replay.command(None, text, order_id, driver_end, focus_locked=True, general_answer=(
                     answer or "GigaChat не ответил. Попробуйте ещё раз."
                 )) | {"source": "gigachat" if answer else "unavailable"}
-            if not demo:
-                return replay.command(intent, text, order_id, driver_end, focus_locked=True) | {"source": "rules"}
-            confirmed, order, linked = replay.command(intent, text, order_id, driver_end, focus_locked=True, defer_reply=True)
-        spoken = await ai.confirmed_reply(intent["action"], confirmed)
-        with lock:
-            current = sessions.get(replay.session_id)
-            if current is None or current.run_id != run_id:
-                raise HTTPException(409, "Смена изменилась во время обработки команды.")
-            return replay.reply_to_command(spoken or confirmed, order, linked, driver_end) | {
-                "source": "gigachat" if spoken else "rules",
-            }
+            return replay.command(intent, text, order_id, driver_end, focus_locked=True) | {"source": "rules"}
 
     @app.post("/api/speech/{speech_id}/check")
     def speech_check(speech_id: str, request: Request, response: Response):
@@ -506,7 +513,8 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
                 replay.tick()
                 replay.scene.tick()
                 if not (any(item["text"] == body.text for item in replay.pending.values()) or
-                        any(item["speech"]["text"] == body.text for item in replay.scene.pending.values())):
+                        any(item["speech"]["text"] == body.text and replay.scene.speech_valid(item)
+                            for item in replay.scene.pending.values())):
                     raise HTTPException(404, "Ответ завершён или недоступен в этой смене.")
         try:
             wav = await ai.synthesize(body.text, body.lang)
@@ -522,7 +530,7 @@ def create_app(location: Path | None = None, *, demo_only: bool = False):
     @app.websocket("/api/ws")
     async def websocket(socket: WebSocket):
         key = socket.cookies.get(COOKIE)
-        if key not in sessions:
+        if key not in sessions or not same_origin(socket.headers):
             await socket.close(code=1008)
             return
         await socket.accept()

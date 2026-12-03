@@ -1,82 +1,78 @@
 import { useEffect, useState } from 'react'
-import type { CSSProperties, FormEvent } from 'react'
-import { api, post } from './api'
+import { api, RequestError } from './api'
 import type { AnalyticsReport, ExpenseInput, HistoryItem, Order, Period, State } from './api'
 import { Icon } from './Icon'
+import { dayLabel, ExpenseForm, MaintenancePanel, ReportHistory, ReportOverview, reportPeriods } from './FinancePanels'
+import { useLocale } from './locale'
+import { expenseDraft, observeFinance, queueExpense, savedFinances, saveReport, uploadExpense } from './offlineFinance'
 import { duration, km, money, number, time, zoneName } from './Panels'
 
 export function ShiftBrief({ state, busy, onToggle, onGoal }: {
   state: State; busy: boolean; onToggle: () => void; onGoal: () => void
 }) {
+  const { t } = useLocale()
   const shift = state.cockpit
   const goal = shift?.goal ?? state.profile.earnings_goal ?? 0
   const earnings = shift?.available ? shift.earnings : state.stats.earnings
   const progress = goal > 0 && earnings !== null ? Math.min(100, 100 * earnings / goal) : null
-  return <section className="shift-brief" aria-label="Текущая смена">
+  return <section className="shift-brief" aria-label={t("Текущая смена")}>
     <div className="brief-header">
-      <span>{state.shift.demo ? <b className="demo-label">DEMO</b> : 'Смена'}<time>{time(state.now).slice(0,5)}</time></span>
+      <span>{t(state.shift.demo ? "Учебная смена" : "Смена")}<time>{time(state.now).slice(0,5)}</time></span>
       <button className="brief-toggle" disabled={busy || state.progress >= 1} onClick={onToggle}>
-        <Icon name={state.playing ? 'pause' : 'play'} size={17}/>{state.progress >= 1 ? 'Завершена' : state.playing ? 'Пауза' : 'Начать смену'}
+        <Icon name={state.playing ? 'pause' : 'play'} size={17}/>{state.progress >= 1 ? t("Завершена") : state.playing ? t("Пауза") : t("Начать смену")}
       </button>
     </div>
-    <div className="brief-value"><div><small>Выручка смены</small><strong>{money(earnings)}</strong></div>
-      <div><small>Время смены</small><strong>{shift?.elapsed_s ? duration(shift.elapsed_s) : '0 мин'}</strong></div></div>
+    <div className="brief-value"><div><small>{t("Выручка смены")}</small><strong>{money(earnings)}</strong></div>
+      <div><small>{t("Время смены")}</small><strong>{shift?.elapsed_s ? duration(shift.elapsed_s) : t("0 мин")}</strong></div></div>
     <button className="brief-goal" onClick={onGoal}>
-      <span>{goal ? `Цель ${money(goal)}` : 'Задать цель'}</span>
-      <span>{progress !== null && shift ? shift.remaining ? `Осталось ${money(shift.remaining)}` : 'Достигнута' : ''}<Icon name="forward" size={15}/></span>
+      <span>{goal ? `Цель ${money(goal)}` : t("Задать цель")}</span>
+      <span>{progress !== null && shift ? shift.remaining ? `Осталось ${money(shift.remaining)}` : t("Достигнута") : ''}<Icon name="forward" size={15}/></span>
     </button>
-    {progress !== null && <div className="goal-track" role="progressbar" aria-label="Прогресс выручки" aria-valuenow={Math.round(progress)}><i style={{ transform: `scaleX(${progress / 100})` }}/></div>}
+    {progress !== null && <div className="goal-track" role="progressbar" aria-label={t("Прогресс выручки")} aria-valuenow={Math.round(progress)}><i style={{ transform: `scaleX(${progress / 100})` }}/></div>}
   </section>
 }
 
 export function ZoneCue({ state, onOpen }: { state: State; onOpen: () => void }) {
+  const { t } = useLocale()
   const zone = state.cockpit?.zone
   if (!zone) return null
   return <button className="zone-cue" onClick={onOpen}>
     <span className="zone-mark"><Icon name="pin" size={19}/></span>
-    <span><strong>{zoneName(zone.zone)}</strong><small>{zone.historical ? 'Выделяется по истории' : `${number(zone.orders)} заказов в последнем срезе`}</small></span>
+    <span><strong>{zoneName(zone.zone)}</strong><small>{zone.historical ? t("Выделяется по истории") : `${number(zone.orders)} заказов в последнем срезе`}</small></span>
     <Icon name="forward" size={18}/>
   </button>
 }
 
 export function OrderEconomics({ order, detailed = false }: { order: Order; detailed?: boolean }) {
+  const { t } = useLocale()
   if (!order.estimate) return null
   const { profit, duration_s, cost_per_km } = order.estimate
   return <div className="order-economics">
-    <div><span>После расходов · оценка</span><strong data-loss={profit < 0}>{money(profit)}</strong></div>
-    <div><span>С подачей</span><strong>{duration(duration_s)}</strong></div>
-    <div><span>После расходов за час</span><strong>{money(order.net_hour)}/ч</strong></div>
-    <div><span>После расходов за километр</span><strong>{number(order.net_km)} ₽/км</strong></div>
-    {detailed && <><div><span>Расходы при {number(cost_per_km)} ₽/км</span><strong>{money(order.estimated_cost)}</strong></div>
-      <div><span>Дорога до подачи · оценка</span><strong>{km(order.estimate.pickup_road_m)}</strong></div></>}
+    <div><span>{t("После расходов · оценка")}</span><strong data-loss={profit < 0}>{money(profit)}</strong></div>
+    <div><span>{t("С подачей")}</span><strong>{duration(duration_s)}</strong></div>
+    <div><span>{t("После расходов за час")}</span><strong>{money(order.net_hour)}{t("/ч")}</strong></div>
+    <div><span>{t("После расходов за километр")}</span><strong>{number(order.net_km)} {t("₽/км")}</strong></div>
+    {detailed && <><div><span>{t("Расходы при")} {number(cost_per_km)} {t("₽/км")}</span><strong>{money(order.estimated_cost)}</strong></div>
+      <div><span>{t("Дорога до подачи · оценка")}</span><strong>{km(order.estimate.pickup_road_m)}</strong></div></>}
   </div>
 }
 
 export function ChatThread({ history }: { history: HistoryItem[] }) {
+  const { t } = useLocale()
   const messages = history.filter(item => item.action === 'command' || item.action === 'info').slice(-16)
-  return <div className="assistant-thread" role="log" aria-label="Переписка о смене">
+  return <div className="assistant-thread" role="log" aria-label={t("Переписка о смене")}>
     {messages.map((item, index) => <div key={`${item.ts}-${index}`} className={`message ${item.speaker === 'driver' ? 'driver-message' : 'assistant-message'}`}>
-      <span>{item.speaker === 'driver' ? 'Вы' : 'Помощник'} · {time(item.ts).slice(0,5)}</span><p>{item.text}</p>
+      <span>{item.speaker === 'driver' ? t("Вы") : t("Помощник")} · {time(item.ts).slice(0,5)}</span><p>{item.text}</p>
     </div>)}
   </div>
 }
 
-const periods: [Period, string][] = [['day', 'День'], ['week', '7 дней'], ['month', '30 дней']]
-const dayLabel = (date: string) => date.slice(8,10) + '.' + date.slice(5,7)
+export const reportQuestion = (period: Period) => 'Объясни выручку, прибыль и расходы ' + {
+  day: 'за день', week: 'за неделю', month: 'за 30 дней',
+}[period]
 
-function EarningsChart({ report }: { report: AnalyticsReport }) {
-  if (!report.available || report.period === 'day' || !report.series.some(d => d.earnings)) return null
-  const max = Math.max(1, ...report.series.map(d => d.earnings ?? 0))
-  return <figure className="earnings-chart"><figcaption>Выручка по дням</figcaption>
-    <div className="earnings-bars">
-      {report.series.map(d => <div key={d.day} title={`${dayLabel(d.day)} · ${money(d.earnings)}`} aria-label={`${dayLabel(d.day)} · ${money(d.earnings)}`}>
-        <i style={{ '--bar-height': `${100 * (d.earnings ?? 0) / max}%` } as CSSProperties}/></div>)}
-    </div>
-    <div className="earnings-dates"><span>{dayLabel(report.series[0].day)}</span>{report.series.length > 1 && <span>{dayLabel(report.day)}</span>}</div>
-  </figure>
-}
-
-export function AnalyticsPanel({ state, ask }: { state: State; ask?: () => void }) {
+export function AnalyticsPanel({ state, ask }: { state: State; ask?: (period: Period) => void }) {
+  const { t } = useLocale()
   const [period, setPeriod] = useState<Period>('day')
   const [report, setReport] = useState<AnalyticsReport | null>(null)
   const [problem, setProblem] = useState('')
@@ -84,65 +80,73 @@ export function AnalyticsPanel({ state, ask }: { state: State; ask?: () => void 
   const [saving, setSaving] = useState(false)
   const [editing, setEditing] = useState(false)
   const [notice, setNotice] = useState('')
-  const currentDay = state.now.slice(0,10)
+  const [saved, setSaved] = useState(savedFinances)
+  const day = state.now.slice(0, 10)
   const { dataset, shift_id } = state.shift
   const reportTick = Math.floor((state.cockpit?.elapsed_s ?? 0) / 60)
+  useEffect(() => observeFinance(() => setSaved(savedFinances())), [])
   useEffect(() => {
     const request = new AbortController()
     setProblem('')
     void api<AnalyticsReport>(`analytics?period=${period}`, { signal: request.signal })
-      .then(data => { if (!request.signal.aborted) setReport(data) })
+      .then(data => {
+        if (!request.signal.aborted) { setReport(data); saveReport(data) }
+      })
       .catch(error => { if (!request.signal.aborted) setProblem(error.message) })
     return () => request.abort()
-  }, [period, dataset, shift_id, currentDay, reportTick, state.stats.completed, state.profile.cost_per_km, retry])
-  const current = report?.period === period && report.dataset === dataset && report.shift_id === shift_id && report.day === currentDay ? report : null
+  }, [period, dataset, shift_id, day, state.run_id, reportTick, state.stats.completed, state.profile.cost_per_km, retry])
+  const current = report?.period === period && report.dataset === dataset && report.shift_id === shift_id
+    && report.day === day && report.run_id === state.run_id && (!report.as_of || report.as_of <= state.now) ? report : null
+  const queued = current && saved.find(item => item.draft?.storage_scope === current.storage_scope
+    && item.draft?.shift_id === shift_id && item.draft?.day === day)
 
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+  async function save(entry: ExpenseInput) {
     if (!current || saving) return
-    const form = new FormData(event.currentTarget)
-    const amount = (key: string) => form.get(key) === '' ? null : Number(form.get(key))
-    const entry: ExpenseInput = { fuel: amount('fuel'), other: amount('other') }
     setSaving(true); setProblem(''); setNotice('')
+    let stored = false
     try {
-      await post<AnalyticsReport>(`analytics/expenses?period=${period}`, { ...entry, dataset, shift_id, day: current.day })
-      setRetry(value => value + 1)
+      let draft = expenseDraft(current, entry)
+      try { draft = queueExpense(current, entry); stored = true } catch { /* Online save can continue without local storage. */ }
+      setReport(await uploadExpense(draft, period))
       setEditing(false)
       setNotice('Расходы обновлены')
     } catch (error) {
-      setProblem(error instanceof Error ? error.message : 'Не удалось сохранить расходы.')
+      if (error instanceof RequestError && (error.status === 409 || error.status === 422)) {
+        setProblem(error.message); setEditing(false); setRetry(value => value + 1)
+      } else if (stored) {
+        setNotice('Расходы сохранены на устройстве. После подключения отправим их в эту смену.')
+        setEditing(false)
+      } else setProblem('Не удалось сохранить расходы.')
     } finally { setSaving(false) }
   }
 
-  return <section className="report" aria-label={ask ? "Аналитика водителя" : "История поездок и смен"}>
-    <div className="report-nav"><div className="report-period" aria-label="Период отчёта">{periods.map(([id, label]) => <button key={id} aria-pressed={id === period} onClick={() => { setEditing(false); setNotice(''); setPeriod(id) }}>{label}</button>)}</div>
-      {state.shift.demo && <b className="demo-label">DEMO</b>}</div>
-    {problem && <div className="report-status" role="alert">{problem} <button className="text-button" onClick={() => setRetry(n => n + 1)}>Повторить</button></div>}
-    {notice && <div className="report-status" role="status">{notice}</div>}
-    {!current && !problem && <div className="report-loading" role="status">Собираем отчёт…</div>}
+  return <section className="report" aria-label={t(ask ? 'Аналитика водителя' : 'История поездок и смен')}>
+    <div className="report-nav"><div className="report-period" aria-label={t('Период отчёта')}>
+      {reportPeriods.map(([id, label]) => <button key={id} aria-pressed={id === period}
+        onClick={() => { setEditing(false); setNotice(''); setPeriod(id) }}>{t(label)}</button>)}
+      </div>{state.shift.demo && <b className="demo-label">{t("Учебные данные")}</b>}
+    </div>
+    {problem && <div className="report-status" role="alert">{t(problem)} <button className="text-button" onClick={() => setRetry(n => n + 1)}>{t('Повторить')}</button></div>}
+    {notice && <div className="report-status" role="status">{t(notice)}</div>}
+    {!current && !problem && <div className="report-loading" role="status">{t('Собираем отчёт…')}</div>}
     {current && ask && <>
-      <div className="report-overview">
-        <div><span>Прибыль после расходов</span><strong>{money(current.profit)}</strong><small>{current.cost === null ? 'Расходы неизвестны' : `Расходы ${money(current.cost)}${current.estimated_days ? ' · часть рассчитана по км' : ''}`}</small></div>
-        <div><span>Выручка</span><b>{money(current.earnings)}</b></div>
-        <div><span>Выручка в час</span><b>{money(current.earnings_per_hour)}</b>{current.available && current.earnings_per_hour === null && <small>От 15 мин смены</small>}</div>
-        <div><span>Топливо · внесено</span><b>{money(current.fuel)}</b></div>
-        <div><span>Расстояние · оценка</span><b>{km(current.distance_m)}</b></div>
+      <ReportOverview report={current}/>
+      <div className="report-expenses"><div><h2>{t('Расходы за')} {dayLabel(current.day)}</h2>
+        <small>{t('Внесённые расходы заменят оценку за этот день.')}</small></div>
+        <button className="button secondary" aria-expanded={editing}
+          onClick={() => setEditing(!editing)}>{t(queued?.draft ? 'Проверить черновик' : current.today_expense ? 'Изменить' : 'Внести')}</button>
       </div>
-      {!current.available && <p className="report-note">В этом наборе нет подтверждённых исходов заказов.</p>}
-      <EarningsChart report={current}/>
-      <div className="report-expenses"><div><h2>Расходы за {dayLabel(current.day)}</h2><small>За этот день они заменят расчёт по километражу.</small></div>
-        <button className="button secondary" aria-expanded={editing} onClick={() => setEditing(!editing)}>{current.today_expense ? 'Изменить' : 'Внести'}</button></div>
-      {editing && <form className="expenses-form" key={current.day} onSubmit={save}>
-        <label>Топливо, ₽<input name="fuel" type="number" min="0" max="100000" step="1" defaultValue={current.today_expense?.fuel ?? ''}/></label>
-        <label>Другие, ₽<input name="other" type="number" min="0" max="100000" step="1" defaultValue={current.today_expense?.other ?? ''}/></label>
-        <p>Пустые поля вернут расчёт по километражу.</p><button className="button primary" disabled={saving}>Сохранить расходы</button>
-      </form>}
-      <div className="report-advice"><Icon name="wave" size={22}/><div><h2>Совет по вашим сменам</h2><p>{current.tip}</p></div><button className="text-button" onClick={ask}>В помощнике <Icon name="arrow" size={16}/></button></div>
+      {queued?.draft && <p className="report-note" role="status">{t(queued.conflict
+        ? 'Серверный отчёт изменился. Сверьте черновик с текущими расходами и сохраните снова.'
+        : 'Черновик расходов ожидает синхронизации.')}</p>}
+      {editing && <ExpenseForm key={current.day} initial={queued?.draft ?? current.today_expense} saving={saving} submit={entry => void save(entry)}/>}
+      <MaintenancePanel key={[current.storage_scope, state.run_id].join(':')} report={current}/>
+      <div className="report-advice"><Icon name="wave" size={22}/><div>
+        <h2>{t('Совет по вашим сменам')}</h2><p>{t(current.tip_code === 'estimated' ? 'Проверьте расходы за дни с поездками.'
+          : current.tip_code === 'best_day' ? 'Сравните поездки по расстоянию до подачи.' : 'Для анализа нужны подтверждённые поездки.')}</p>
+        </div><button className="text-button" onClick={() => ask(period)}>{t('В помощнике')} <Icon name="arrow" size={16}/></button>
+      </div>
     </>}
-    {current && !ask && <>
-      <details className="report-details"><summary>Смены <span>{current.shifts.length}</span></summary><ol>{current.shifts.map(s => <li key={s.shift_id}><strong>Смена № {s.shift_id}</strong><span>{dayLabel(s.shift_start.slice(0,10))} · {time(s.shift_start).slice(0,5)}–{time(s.shift_end).slice(0,5)}</span></li>)}</ol></details>
-      <details className="report-details"><summary>Завершённые заказы <span>{current.rides}</span></summary>
-        {current.orders.length ? <ol>{current.orders.map(o => <li key={o.shift_id + ':' + o.order_id}><div><strong>№ {o.order_id}</strong><small>{dayLabel(o.at.slice(0,10))} · {time(o.at).slice(0,5)} · {km(o.distance_m)}</small></div><b>{money(o.earnings)}</b></li>)}</ol> : <p>За выбранный период поездок нет.</p>}</details>
-    </>}
+    {current && !ask && <ReportHistory report={current}/>}
   </section>
 }

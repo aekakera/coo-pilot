@@ -3,7 +3,6 @@ package ru.drivecopilot.mobile;
 import android.content.Context;
 import android.os.Process;
 
-import com.chaquo.python.Python;
 import com.k2fsa.sherpa.onnx.GeneratedAudio;
 import com.k2fsa.sherpa.onnx.GenerationConfig;
 import com.k2fsa.sherpa.onnx.OfflineTts;
@@ -102,21 +101,25 @@ final class OfflineSpeech {
         }
     }
 
-    String commandAfterWake(byte[] wav) throws IOException {
+    String commandAfterWake(byte[] wav, String name) throws IOException {
         if (wav.length <= WAV_HEADER) return null;
         byte[] pcm = Arrays.copyOfRange(wav, WAV_HEADER, wav.length);
+        String wake = DriverVoice.safeWakeName(name).toLowerCase(java.util.Locale.ROOT);
+        boolean copilot = DriverVoice.DEFAULT_WAKE.equals(name);
+        String grammar = copilot ? WAKE_GRAMMAR : new JSONArray().put(wake).put("[unk]").toString();
         double end;
         synchronized (recognitionLock) {
-            try (Recognizer recognizer = new Recognizer(loadRecognizer(), SAMPLE_RATE, WAKE_GRAMMAR)) {
+            try (Recognizer recognizer = new Recognizer(loadRecognizer(), SAMPLE_RATE, grammar)) {
                 recognizer.setWords(true);
                 JSONArray words = new JSONObject(recognizer.acceptWaveForm(pcm, pcm.length)
                         ? recognizer.getResult() : recognizer.getFinalResult()).optJSONArray("result");
-                if (words == null || words.length() < 2) return null;
-                JSONObject start = words.getJSONObject(0), finish = words.getJSONObject(1);
-                if (!"ко".equals(start.optString("word")) || !"пилот".equals(finish.optString("word"))) return null;
+                if (words == null || words.length() < (copilot ? 2 : 1)) return null;
+                JSONObject start = words.getJSONObject(0), finish = words.getJSONObject(copilot ? 1 : 0);
+                if (copilot ? !"ко".equals(start.optString("word")) || !"пилот".equals(finish.optString("word"))
+                        : !wake.equals(start.optString("word"))) return null;
                 end = finish.getDouble("end");
                 double onset = start.getDouble("start");
-                if (onset > 0.35 || finish.getDouble("start") - start.getDouble("end") > 0.09 ||
+                if (onset > 0.42 || (copilot && finish.getDouble("start") - start.getDouble("end") > 0.18) ||
                         end - onset < 0.32 || end - onset > 1.25 ||
                         start.optDouble("conf", 0) < 0.54 || finish.optDouble("conf", 0) < 0.75) return null;
             } catch (JSONException | RuntimeException | LinkageError error) {
@@ -137,11 +140,11 @@ final class OfflineSpeech {
     }
 
     byte[] synthesize(String text, int speakerId) throws IOException {
-        String expanded = Python.getInstance().getModule("backend.drive_copilot.ai")
-                .callAttr("speech_text", text).toString();
-        if (expanded.isBlank()) throw new IOException("Для этой фразы нет озвучки.");
         synchronized (speechLock) {
             try {
+                String expanded = OfflineApplication.python(context).getModule("backend.drive_copilot.ai")
+                        .callAttr("speech_text", text).toString();
+                if (expanded.isBlank()) throw new IOException("Для этой фразы нет озвучки.");
                 GenerationConfig generation = new GenerationConfig();
                 generation.setSid(speakerId == 1 ? MALE_VOICE : FEMALE_VOICE);
                 generation.setSpeed(1.05f);

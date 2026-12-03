@@ -31,6 +31,7 @@
   --ink: #1e1e1e;
   --muted: #505864;
   --accent-ink: #146414;
+  --map-pickup: #176f96;
   --soft-green: #e7f6d6;
   --green-line: #bdd9a0;
   --warning: #8f2b17;
@@ -49,11 +50,24 @@
   --ink: #fff;
   --muted: #c5cad3;
   --accent-ink: #96ea28;
+  --map-pickup: #56beef;
   --soft-green: #3c4935;
   --green-line: #697e55;
   --warning: #ffc0af;
   --danger-line: #794b41;
   --danger-bg: #39241f;
+}
+
+:root[data-night='true'] {
+  --background: #1e2426;
+  --sidebar: #22292a;
+  --surface: #282f31;
+  --raised: #353e40;
+  --line: #4a5557;
+  --quiet-line: #3a4547;
+  --ink: #ebeee6;
+  --muted: #bec7c3;
+  --soft-green: #303e2a;
 }
 
 button, .button, summary, .nav-button, .driver-tabbar button > span,

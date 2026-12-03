@@ -124,6 +124,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         boolean embedded = getApplication() instanceof DriveApi.DeviceProvider;
         String server = embedded && !preferences.getBoolean("offline_server_enabled", false) ? null
                 : preferences.getString("server", getString(R.string.default_server));
+        if (saved == null && getIntent().getBooleanExtra("openAssistant",false)) screen = Screen.ASSISTANT;
         openServer(server);
     }
 
@@ -504,7 +505,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             case PROFILE: title = "Профиль водителя"; break;
             case MAP: title = "Карта"; break;
             case ASSISTANT: title = sceneAssistant ? "Копилот" : "Drivee AI"; break;
-            case DEMO: title = "Симуляция"; break;
+            case DEMO: title = ui.msg(R.string.driver_training); break;
             case RIDE: title = "Поездка"; break;
             case HISTORY: title = "Аналитика"; break;
             case RECORDS: title = "История и журнал"; break;
@@ -514,7 +515,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             case ALERTS: title = "Уведомления"; break;
             case FILTERS: title = "Фильтры"; break;
             case VOICE: title = "Голос и язык"; break;
-            case SHIFT: title = "Симулятор"; break;
+            case SHIFT: title = ui.msg(R.string.driver_training_shift); break;
             default: title = "Заказы рядом";
         }
         TextView heading = ui.text(title, 24, ui.text, true);
@@ -522,7 +523,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         LinearLayout.LayoutParams fill = new LinearLayout.LayoutParams(0, WRAP, 1);
         fill.leftMargin = ui.dp(isTab() ? 0 : 9);
         header.addView(heading, fill);
-        if (screen == Screen.DEMO || screen == Screen.RIDE) header.addView(ui.text("DEMO", 12, ui.muted, true));
+        if (screen == Screen.RIDE) header.addView(ui.text(ui.msg(R.string.driver_training), 12, ui.muted, true));
         if (screen == Screen.ORDERS) {
             header.addView(ui.iconButton("wave", "Открыть помощника", () -> navigate(Screen.ASSISTANT)));
             header.addView(ui.iconButton("bell", "Уведомления", () -> navigate(Screen.ALERTS)));
@@ -813,7 +814,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         setLiveMapMode();
         liveStage.addView(map, new FrameLayout.LayoutParams(MATCH, MATCH));
 
-        TextView mark = ui.text(demoLanding() ? "Эфир · DEMO" : "Эфир", 16, Color.WHITE, true);
+        TextView mark = ui.text(demoLanding() ? ui.msg(R.string.driver_training_shift) : "Эфир", 16, Color.WHITE, true);
         mark.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8));
         mark.setBackground(ui.shape(0xff1e1e1e, 23, false));
         placeOnLive(mark, WRAP, WRAP, Gravity.TOP | Gravity.START, 14, 13, 0, 0);
@@ -942,9 +943,9 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         liveSheet.removeAllViews();
         if (demoLanding()) {
             boolean inTrip = scene != null && scene.optJSONObject("trip") != null;
-            ui.add(liveSheet, ui.text(inTrip ? "Поездка в пути" : "Демосмена", 22, ui.text, true), 0);
+            ui.add(liveSheet, ui.text(inTrip ? "Поездка в пути" : ui.msg(R.string.driver_training_shift), 22, ui.text, true), 0);
             if (!sceneActive()) ui.add(liveSheet, ui.text("Примите заказ и проедьте маршрут за минуту.", 14, ui.muted, false), 3);
-            ui.add(liveSheet, ui.button(inTrip ? "Вернуться к поездке" : sceneActive() ? "Открыть симуляцию" : "Начать симуляцию",
+            ui.add(liveSheet, ui.button(inTrip ? "Вернуться к поездке" : sceneActive() ? ui.msg(R.string.driver_training) : ui.msg(R.string.driver_start_training),
                     true, this::openScene), 8);
             ui.add(liveSheet, ui.button("Архивные заказы", false, () -> navigate(Screen.ORDERS)), 4);
             return;
@@ -963,7 +964,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         payout.leftMargin = ui.dp(8);
         shortcuts.addView(earnings, payout);
         ui.add(liveSheet, shortcuts, 10);
-        String source = object(state, "shift").optBoolean("demo") ? "Демо · синтетические данные" : "Симуляция · данные кейса Drivee";
+        String source = object(state, "shift").optBoolean("demo") ? ui.msg(R.string.driver_training_shift) : "Учебная смена · данные кейса Drivee";
         ui.add(liveSheet, ui.text(source + " · " + time(state.optString("now")), 12, ui.muted, false), 10);
     }
 
@@ -972,14 +973,14 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     }
 
     private void showDemo() {
-        if (scene == null) { placeholder("Открываем симуляцию…", ""); return; }
+        if (scene == null) { placeholder("Открываем учебную смену…", ""); return; }
         JSONObject trip = scene.optJSONObject("trip");
         if (trip != null) setting("Вернуться к поездке", "", () -> navigate(Screen.RIDE));
         else if (scene.optJSONObject("last_trip") != null)
             setting("Последняя поездка", money(object(scene.optJSONObject("last_trip"), "order"), "price"), () -> navigate(Screen.RIDE));
         DemoSceneView.offers(ui, body, scene, this::acceptSceneOrder);
         ui.add(body, scene.optBoolean("running") ? ui.button("Копилот", false, () -> openSceneAssistant(false))
-                : ui.button("Начать симуляцию", true, this::openScene), 12);
+                : ui.button(ui.msg(R.string.driver_start_training), true, this::openScene), 12);
     }
 
     private void showDemoRide() {
@@ -1046,7 +1047,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     }
 
     private void showDriverProfile() {
-        ui.add(body, ui.text("Данные для профиля в симуляции.", 15, ui.muted, false), 2);
+        ui.add(body, ui.text("Профиль учебной смены.", 15, ui.muted, false), 2);
         heading("Личные данные", 22);
         EditText name = profileField("Имя и фамилия", "Введите имя", "name", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         EditText phone = profileField("Телефон", "+7 000 000-00-00", "phone", InputType.TYPE_CLASS_PHONE);
@@ -1094,7 +1095,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         TextView toggle = ui.button(finished ? "Завершена" : playing ? "Пауза" : "Начать смену", !finished,
                 () -> { if (finished) navigate(Screen.SHIFT); else playback(playing ? "pause" : "play", 1); });
         toggle.setTextSize(13);
-        toggle.setContentDescription(finished ? "Смена завершена. Открыть симулятор" : playing ? "На линии. Поставить на паузу" : "На паузе. Запустить смену");
+        toggle.setContentDescription(finished ? "Смена завершена. Открыть тренировку" : playing ? "На линии. Поставить на паузу" : "На паузе. Запустить смену");
         shift.addView(toggle);
         ui.add(brief, shift, 0);
         int goal = cockpit.optInt("goal");
@@ -1131,7 +1132,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     }
 
     private String feedClock() {
-        return (object(state, "shift").optBoolean("demo") ? "DEMO" : "Смена") + " · " + time(state.optString("now"));
+        return (object(state, "shift").optBoolean("demo") ? ui.msg(R.string.driver_training) : ui.msg(R.string.driver_shift)) + " · " + time(state.optString("now"));
     }
 
     private String elapsedText() { return "Время смены · " + object(state, "cockpit").optInt("elapsed_s") / 60 + " мин"; }
@@ -1270,7 +1271,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             if (trip != null) {
                 LinearLayout strip = panel(ui.soft);
                 LinearLayout line = ui.row();
-                TextView label = ui.text("Демо-поездка", 16, ui.accentInk, true);
+                TextView label = ui.text(ui.msg(R.string.driver_training_route), 16, ui.accentInk, true);
                 line.addView(label, new LinearLayout.LayoutParams(0, WRAP, 1));
                 sceneChatTimer = ui.text(DemoSceneView.time(trip.optInt("remaining_s")), 18, ui.accentInk, true);
                 line.addView(sceneChatTimer);
@@ -1466,7 +1467,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
 
     private void showReport(JSONObject report) {
         LinearLayout totals = panel(ui.soft);
-        ui.add(totals, ui.text(report.optBoolean("demo") ? "DEMO · После расходов" : "После расходов", 13, ui.muted, true), 0);
+        ui.add(totals, ui.text(report.optBoolean("demo") ? ui.msg(R.string.driver_training) + " · После расходов" : "После расходов", 13, ui.muted, true), 0);
         ui.add(totals, ui.text(money(report, "profit"), 38, ui.text, true), 5);
         String expense = report.isNull("cost") ? "Расходы неизвестны" : "Расходы " + money(report, "cost");
         if (report.optInt("estimated_days") > 0) expense += " · часть по км";
@@ -1584,7 +1585,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         setting("Карта спроса", "", () -> { mapOrderId = null; navigate(Screen.MAP); });
         int goal = object(state, "profile").optInt("earnings_goal");
         setting("Цель выручки", goal > 0 ? money(goal) : "Не задана", () -> navigate(Screen.FILTERS));
-        setting("Симулятор", "", () -> navigate(Screen.SHIFT));
+        setting(ui.msg(R.string.driver_training_shift), "", () -> navigate(Screen.SHIFT));
         setting("История и журнал", "", () -> navigate(Screen.RECORDS));
         heading("Приложение", 20);
         String theme = preferences.getString("theme", "light");
@@ -1640,7 +1641,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
             setting("Активация по слову «Копилот»", wakeEnabled ? "Вкл." : "Выкл.", this::toggleWake);
             ui.add(body, ui.text("Микрофон ждёт слово «Копилот», пока приложение открыто.", 14, ui.muted, false), 8);
         }
-        if (scene != null) setting("Автоматические реплики в демо", scene.optBoolean("automatic_replies") ? "Вкл." : "Выкл.", () -> {
+        if (scene != null) setting("Автоматические реплики в тренировке", scene.optBoolean("automatic_replies") ? "Вкл." : "Выкл.", () -> {
             boolean enabled = !scene.optBoolean("automatic_replies");
             request(client -> client.scene("voice", new JSONObject().put("automatic_replies", enabled)), result -> {
                 applyScene(result);

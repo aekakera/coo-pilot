@@ -72,6 +72,14 @@ def test_earnings_only_for_matching_completed_historical_bid(replay):
     assert replay.stats()["earnings"] is None
 
 
+def test_spoken_order_id_takes_precedence_over_the_open_order_card(client):
+    state = client.get("/api/state").json()
+    current = state["recommendation"]["order_id"]
+    reply = client.post("/api/command", json={"text": "Прими заказ 99999", "order_id": current}).json()
+    assert reply["text"] == "Заказ уже недоступен."
+    assert all(not order["decision"] for order in client.get("/api/state").json()["orders"])
+
+
 def test_walkthrough_gives_time_to_check_each_feature(client, replay):
     first = client.get("/api/state").json()
     assert first["shift"]["shift_id"] == "102"

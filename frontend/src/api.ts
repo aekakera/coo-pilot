@@ -60,6 +60,9 @@ export interface ModelConnection {
   provider: string | null
   model: string | null
   local: boolean
+  code?: string | null
+  functions?: boolean
+  streaming?: boolean
 }
 
 export interface HistoryItem {
@@ -102,6 +105,7 @@ export interface DemoTrip {
 
 export interface SceneState {
   demo: true; run_id: string; running: boolean; elapsed_s: number; offers: SceneOffer[];
+  paused?: boolean; stopped?: boolean;
   trip: (DemoTrip & { remaining_s: number }) | null; last_trip: DemoTrip | null;
   earnings: number; completed: number; automatic_replies: boolean; speech: Speech[];
   chat: { speaker: 'driver' | 'assistant'; text: string }[];
@@ -112,6 +116,7 @@ export interface SceneEditorState {
 }
 
 export interface State {
+  run_id?: string
   shift: Shift
   now: string
   playing: boolean
@@ -132,7 +137,7 @@ export interface State {
     mean_words: number | null
     median_voice_ms: number | null
   }
-  diagnostics: {demo_only?: boolean; llm: string[]; stt: string[]; languages: string[]; tts?: string[]; map_provider?: '2gis' | 'osm'}
+  diagnostics: {demo_only?: boolean; llm: string[]; stt: string[]; languages: string[]; tts?: string[]; map_provider?: '2gis' | 'osm'; route_provider?: '2gis' | 'osrm'}
   speech: Speech[]
   muted_until: string | null
 }
@@ -147,7 +152,18 @@ export interface Cockpit {
 }
 
 export type Period = 'day' | 'week' | 'month'
-export interface ExpenseInput { fuel: number | null; other: number | null }
+export const expenseCategories = ['fuel', 'commission', 'depreciation', 'repair', 'other'] as const
+export type ExpenseCategory = typeof expenseCategories[number]
+export type ExpenseInput = Record<ExpenseCategory, number | null>
+export type CostBasis = 'recorded' | 'mixed' | 'estimated' | 'unknown'
+export type MaintenanceKind = 'oil' | 'tires' | 'inspection' | 'other'
+export interface MaintenanceItem {
+  id: string
+  kind: MaintenanceKind
+  due_day: string
+  status: 'scheduled' | 'due' | 'overdue' | 'done'
+}
+
 export interface AnalyticsReport {
   period: Period
   demo: boolean
@@ -156,24 +172,41 @@ export interface AnalyticsReport {
   driver_id: string
   shift_id: string
   day: string
+  as_of?: string
+  run_id?: string
   earnings: number | null
   profit: number | null
   cost: number | null
   distance_m: number | null
   elapsed_s: number
   earnings_per_hour: number | null
+  earnings_per_km: number | null
+  profit_per_hour: number | null
+  profit_per_km: number | null
+  average_fare: number | null
+  cost_basis: CostBasis
+  expenses: ExpenseInput
   fuel: number | null
   expense_days: number
   estimated_days: number
   today_expense: ExpenseInput | null
-  series: {day: string; earnings: number | null; profit: number | null}[]
+  expense_revision: number
+  storage_scope: string
+  series: {day: string; earnings: number | null; profit: number | null; cost: number | null; cost_basis: CostBasis}[]
   rides: number
   orders: {order_id: string; shift_id: string; at: string; earnings: number; distance_m: number | null}[]
   shifts: {shift_id: string; shift_start: string; shift_end: string}[]
   tip: string
+  tip_code: 'none' | 'estimated' | 'best_day'
+  tip_day: string | null
+  tip_profit: number | null
 }
 
-export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+export class RequestError extends Error {
+  constructor(public readonly status: number, message: string) { super(message) }
+}
+
+export async function apiResponse(path: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(`/api/${path}`, { ...init, credentials: 'same-origin' })
   if (!response.ok) {
     let message = `Запрос завершился с ошибкой ${response.status}`
@@ -187,11 +220,15 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       if (response.status >= 500) message = 'Сервер недоступен. Попробуйте ещё раз.'
     }
-    throw new Error(message)
+    throw new RequestError(response.status, message)
   }
-  return await response.json() as T
+  return response
 }
 
-export function post<T>(path: string, body: unknown): Promise<T> {
-  return api<T>(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  return await (await apiResponse(path, init)).json() as T
+}
+
+export function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  return api<T>(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal })
 }
