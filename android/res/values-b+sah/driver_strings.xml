@@ -133,6 +133,9 @@
     <string name="driver_voice_speaker_title">Тэрил саҥата</string>
     <string name="driver_voice_preview">Саҥаны ист</string>
     <string name="driver_driving_mode">Массыынаны ыытыы</string>
+    <string name="driver_driving_detail">Айаҥҥа карта, айан дьайыылара уонна Копилот саҥата хаалаллар.</string>
+    <string name="driver_pilot_mode">Копилот үлэтэ</string>
+    <string name="driver_mode_value">Копилот үлэтэ · %1$s</string>
     <string name="driver_driving_notice">Меныуну арыйарга эбэтэр суруйарга тохтоо.</string>
     <string name="driver_driving_sah">Тохтоотоҥ, онтон чатка суруй. Сахалыы саҥарар кыах суох.</string>
     <string name="driver_help_start">Үлэни хайдах саҕалыыры</string>
