@@ -125,6 +125,14 @@ final class OfflineDriveApi extends DriveApi {
     @Override public byte[] mapTile(String tile) throws IOException { return NativeMapNetwork.twoGisTile(tile, routingKey()); }
 
     @Override JSONObject importArchive(InputStream source, String name) throws IOException {
+        return importArchive(source, name, false);
+    }
+
+    @Override JSONObject importCompetition(InputStream source) throws IOException {
+        return importArchive(source, null, true);
+    }
+
+    private JSONObject importArchive(InputStream source, String name, boolean competition) throws IOException {
         File temporary = File.createTempFile("case-", ".zip", context.getCacheDir());
         try {
             try (OutputStream out = Files.newOutputStream(temporary.toPath())) {
@@ -136,11 +144,22 @@ final class OfflineDriveApi extends DriveApi {
                     total += n;
                 }
             }
+            if (competition) return competition("import", fields("source", temporary.getAbsolutePath()));
             String title = name == null ? "Данные смены" : name.replaceFirst("(?i)\\.zip$", "");
             return object("import_archive", temporary.getAbsolutePath(), title);
         } finally {
             Files.deleteIfExists(temporary.toPath());
         }
+    }
+
+    @Override JSONObject competition(String action, JSONObject body) throws IOException {
+        JSONObject result = object("competition", action, body == null ? null : body.toString());
+        if (result.has("error")) throw new IOException(result.optString("error"));
+        return result;
+    }
+
+    @Override byte[] competitionLog(String id) throws IOException {
+        return invoke("competition_log", id).toString().getBytes(StandardCharsets.UTF_8);
     }
 
     @Override String transcribe(byte[] wav, String provider) throws IOException { return speech.transcribe(wav); }

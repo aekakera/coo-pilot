@@ -1,7 +1,7 @@
 {
   "id": "/app",
-  "name": "Drive Copilot — помощник водителя",
-  "short_name": "Drive Copilot",
+  "name": "coo-pilot",
+  "short_name": "coo-pilot",
   "description": "Заказы, ставки и голосовой помощник водителя",
   "lang": "ru",
   "scope": "/",

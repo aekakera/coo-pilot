@@ -147,6 +147,18 @@ class DriveApi implements NativeMapNetwork.Tiles {
         return request("log.csv", null, "text/csv", LOG_LIMIT, READ_TIMEOUT).body;
     }
 
+    JSONObject competition(String action, JSONObject body) throws IOException {
+        throw new IOException("Режим полуфинала доступен в автономной сборке.");
+    }
+
+    JSONObject importCompetition(InputStream source) throws IOException {
+        throw new IOException("Режим полуфинала доступен в автономной сборке.");
+    }
+
+    byte[] competitionLog(String id) throws IOException {
+        throw new IOException("Журнал полуфинала недоступен.");
+    }
+
     JSONObject importArchive(InputStream source, String name) throws IOException {
         String filename = name == null ? "shift.zip" : name.replaceAll("[^\\p{L}\\p{N}._ -]", "_").trim();
         if (filename.length() > 96) filename = filename.substring(0, 96);

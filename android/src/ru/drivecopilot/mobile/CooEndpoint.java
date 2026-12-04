@@ -8,6 +8,10 @@ import java.util.Map;
 final class CooEndpoint {
     private CooEndpoint() {}
 
+    static boolean validAccessCookie(String cookie) {
+        return cookie.matches("drive_access=[A-Za-z0-9_-]{20,128}");
+    }
+
     static String normalizeOrigin(String input) {
         String value = input.trim();
         if (value.isEmpty()) return "";

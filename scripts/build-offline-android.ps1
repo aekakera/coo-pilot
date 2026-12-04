@@ -2,22 +2,69 @@ param(
     [string]$Sdk = $env:ANDROID_HOME,
     [string]$Gradle,
     [switch]$EmulatorAssistant,
+    [string]$AssistantOrigin,
+    [string]$AssistantCa,
     [string]$Output = '.runtime/android/DriveCopilot-Offline.apk'
 )
 $ErrorActionPreference = 'Stop'
 if (!$Sdk) { $Sdk = Join-Path $env:LOCALAPPDATA 'Android/Sdk' }
+if ($AssistantOrigin) {
+    $assistantAddress = $null
+    if ($EmulatorAssistant -or ![Uri]::TryCreate($AssistantOrigin, [UriKind]::Absolute, [ref]$assistantAddress) -or
+        $assistantAddress.Scheme -ne 'https' -or !$assistantAddress.Host -or $assistantAddress.Port -eq 0 -or
+        $assistantAddress.UserInfo -or $assistantAddress.Query -or $assistantAddress.Fragment -or $assistantAddress.AbsolutePath -ne '/') {
+        throw 'Use -AssistantOrigin with an HTTPS origin and no emulator loopback.'
+    }
+}
+if ($AssistantCa) {
+    $lanAddress = $null
+    if (!$AssistantOrigin -or ![Net.IPAddress]::TryParse($assistantAddress.Host, [ref]$lanAddress) -or
+        $lanAddress.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork) {
+        throw 'Use -AssistantCa only with a private IPv4 assistant origin.'
+    }
+    $lanBytes = $lanAddress.GetAddressBytes()
+    if (!($lanBytes[0] -eq 10 -or ($lanBytes[0] -eq 172 -and $lanBytes[1] -in (16..31)) -or
+        ($lanBytes[0] -eq 192 -and $lanBytes[1] -eq 168))) {
+        throw 'Use -AssistantCa only with a private IPv4 assistant origin.'
+    }
+    $publicCertificate = Get-Content -Raw -LiteralPath $AssistantCa
+    if ($publicCertificate -notmatch '\A\s*-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----\s*\z') {
+        throw 'Use a single public PEM CA certificate for -AssistantCa.'
+    }
+}
 $repository = Split-Path $PSScriptRoot
 $runtime = Join-Path $repository '.runtime/android-offline'
 $stage = Join-Path $runtime 'stage'
 $assets = Join-Path $stage 'assets'
 $python = Join-Path $stage 'python'
-New-Item -ItemType Directory -Force -Path "$stage/res/values",$assets,"$assets/models", "$python/backend/drive_copilot", "$python/data/demo", "$python/config", "$python/prompts" | Out-Null
+New-Item -ItemType Directory -Force -Path "$stage/res/values",$assets,"$assets/models", "$python/backend/drive_copilot", "$python/data/demo", "$python/data/rehearsal", "$python/config", "$python/prompts" | Out-Null
 $manifest = Get-Content -LiteralPath "$repository/android/AndroidManifest.xml" -Raw -Encoding UTF8
 $manifest = $manifest.Replace(' package="ru.drivecopilot.mobile"', '').Replace('<application ', '<application android:name=".OfflineApplication" ')
 $manifest = $manifest -replace '(?m)^\s*<uses-sdk[^>]+/>\r?\n', ''
 if ($EmulatorAssistant) {
     $manifest = $manifest.Replace('<application ', '<application android:networkSecurityConfig="@xml/coo_local_network" ')
     $manifest = $manifest.Replace('<receiver ', '<meta-data android:name="coo.loopback" android:value="true"/><receiver ')
+}
+if ($AssistantOrigin) {
+    $escapedOrigin = [System.Security.SecurityElement]::Escape($assistantAddress.GetLeftPart([UriPartial]::Authority))
+    $manifest = $manifest.Replace('<receiver ', "<meta-data android:name=`"coo.origin`" android:value=`"$escapedOrigin`"/><receiver ")
+}
+if ($AssistantCa) {
+    New-Item -ItemType Directory -Force -Path "$stage/res/xml", "$stage/res/raw" | Out-Null
+    $publicCertificate | Set-Content -LiteralPath "$stage/res/raw/coo_assistant_ca.pem" -Encoding ascii
+    @"
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">$($assistantAddress.Host)</domain>
+        <trust-anchors><certificates src="@raw/coo_assistant_ca"/></trust-anchors>
+    </domain-config>
+</network-security-config>
+"@ | Set-Content -LiteralPath "$stage/res/xml/coo_assistant_network.xml" -Encoding utf8
+    $manifest = $manifest.Replace('<application ', '<application android:networkSecurityConfig="@xml/coo_assistant_network" ')
+} else {
+    foreach ($optional in "$stage/res/raw/coo_assistant_ca.pem", "$stage/res/xml/coo_assistant_network.xml") {
+        if (Test-Path -LiteralPath $optional -PathType Leaf) { Remove-Item -LiteralPath $optional }
+    }
 }
 $manifest | Set-Content -LiteralPath "$stage/AndroidManifest.xml" -Encoding UTF8
 '<resources><string name="default_server">https://localhost</string><bool name="local_case_build">false</bool></resources>' |
@@ -27,11 +74,15 @@ Copy-Item -LiteralPath "$repository/frontend/src/fonts/OFL.txt" -Destination "$a
 Copy-Item -LiteralPath "$repository/frontend/public/licenses/lucide.txt" -Destination "$assets/Lucide-LICENSE.txt"
 Copy-Item -LiteralPath "$repository/android/offline/python/device_replay.py" -Destination $python
 Copy-Item -LiteralPath "$repository/android/offline/python/assistant_relay.py" -Destination $python
-foreach ($module in '__init__.py','ai.py','analytics.py','commands.py','data.py','demo_scene.py','finance_book.py','gigachat.py','rules.py','simulator.py') {
+Copy-Item -LiteralPath "$repository/android/offline/python/competition_replay.py" -Destination $python
+foreach ($module in '__init__.py','ai.py','analytics.py','commands.py','data.py','demo_scene.py','finance_book.py','gigachat.py','rules.py','simulator.py','semifinal_case.py','semifinal_run.py','semifinal_rules.py') {
     Copy-Item -LiteralPath "$repository/backend/drive_copilot/$module" -Destination "$python/backend/drive_copilot"
 }
 New-Item -ItemType File -Force -Path "$python/backend/__init__.py" | Out-Null
 Copy-Item -Path "$repository/data/demo/*.csv" -Destination "$python/data/demo"
+foreach ($caseFile in 'feed_snapshots.csv','smart_notifications.csv','orders.csv','zone_distances.csv') {
+    Copy-Item -LiteralPath "$repository/data/rehearsal/$caseFile" -Destination "$python/data/rehearsal"
+}
 Copy-Item -LiteralPath "$repository/config/rules.json" -Destination "$python/config"
 Copy-Item -LiteralPath "$repository/config/gigachat-root.pem" -Destination "$python/config"
 Copy-Item -LiteralPath "$repository/prompts/general_questions.md" -Destination "$python/prompts"

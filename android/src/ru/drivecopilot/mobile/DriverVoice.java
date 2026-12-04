@@ -54,6 +54,8 @@ final class DriverVoice {
     private static final int FORMAT = AudioFormat.ENCODING_PCM_16BIT;
     private static final int INPUT = AudioFormat.CHANNEL_IN_MONO;
     private static final long COMMAND_WINDOW_MS = 7_000;
+    private static final long SPEECH_PREPARE_LIMIT_MS = 5_000;
+    private static final long LOCAL_SPEECH_PREPARE_LIMIT_MS = 12_000;
     static final String DEFAULT_WAKE = "Копилот";
     static final String[] WAKE_NAMES = {DEFAULT_WAKE, "Помощник", "Ассистент"};
     private static final AudioAttributes SPEECH = new AudioAttributes.Builder()
@@ -159,19 +161,36 @@ final class DriverVoice {
     }
 
     void speak(String id, String text) {
-        if (closed || id == null || id.isEmpty() || text == null || text.trim().isEmpty() || !played.add(id)) return;
-        if (played.size() > 256) played.remove(played.iterator().next());
+        if (closed || id == null || id.isEmpty() || text == null || text.trim().isEmpty() || played.contains(id)
+                || (reply != null && id.equals(reply.id))) return;
         speakAgain(id, text);
     }
 
     void speakAgain(String id, String text) {
-        if (closed || id == null || id.isEmpty() || text == null || text.trim().isEmpty()) return;
-        enqueue(new Playback(id, speaker, speed), text);
+        speakAgain(id,text,()->true);
     }
+
+    void speakAgain(String id, String text, java.util.function.BooleanSupplier valid) {
+        if (closed || id == null || id.isEmpty() || text == null || text.trim().isEmpty()) return;
+        Playback clip = new Playback(id, speaker, speed);
+        clip.valid = valid;
+        enqueue(clip, text);
+    }
+
+    boolean hasPlayback() { return reply != null; }
 
     private void enqueue(Playback clip, String text) {
         stopSpeaking();
         reply = clip;
+        clip.queuedAt = SystemClock.elapsedRealtime();
+        long prepareLimit = speechEngine.isLocal() ? LOCAL_SPEECH_PREPARE_LIMIT_MS : SPEECH_PREPARE_LIMIT_MS;
+        clip.prepareDeadline = () -> {
+            if (reply != clip || clip.started) return;
+            finish(clip);
+            CooDiagnostics.add(activity,"synthesis","timeout","device",prepareLimit);
+            listener.onVoiceError("Голос не успел подготовиться.");
+        };
+        ui.postDelayed(clip.prepareDeadline,prepareLimit);
         publish();
         clip.work = replies.submit(() -> prepare(clip, text));
     }
@@ -362,6 +381,7 @@ final class DriverVoice {
             recognition.execute(() -> {
                 String text = "";
                 String problem = null;
+                long inferenceAt = SystemClock.elapsedRealtime();
                 try {
                     if (source.cancelled) return;
                     text = wakeCheck ? speechEngine.commandAfterWake(phrase.wav(), source.wakeName)
@@ -371,6 +391,7 @@ final class DriverVoice {
                 }
                 String recognized = text;
                 String error = problem;
+                long recognitionMs = SystemClock.elapsedRealtime()-inferenceAt;
                 ui.post(() -> {
                     if (mic != source) return;
                     source.transcribing = false;
@@ -389,6 +410,8 @@ final class DriverVoice {
                         }
                         return;
                     }
+                    CooDiagnostics.add(activity,"recognition",error!=null?"error":
+                            recognized.isEmpty()?"empty":"complete",provider,recognitionMs);
                     if (source.handsFree) source.waitingForWake = true;
                     source.state = source.idleState();
                     publish();
@@ -460,7 +483,14 @@ final class DriverVoice {
             track.release();
             return;
         }
+        if (!clip.valid.getAsBoolean()) {
+            track.release();
+            finish(clip);
+            return;
+        }
         clip.track = track;
+        ui.removeCallbacks(clip.prepareDeadline);
+        CooDiagnostics.add(activity,"synthesis","complete","device",SystemClock.elapsedRealtime()-clip.queuedAt);
         clip.focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 .setAudioAttributes(SPEECH).setWillPauseWhenDucked(true)
                 .setOnAudioFocusChangeListener(change -> {
@@ -494,10 +524,14 @@ final class DriverVoice {
     private void speechStarted(Playback clip) {
         if (reply != clip || clip.audible) return;
         clip.audible = true;
+        if (clip.id != null) {
+            played.add(clip.id);
+            if (played.size() > 256) played.remove(played.iterator().next());
+        }
         clip.isolated = isHeadphones(clip.track.getRoutedDevice());
         String startedAt = Instant.now().toString();
-        if (clip.id != null && clip.id.startsWith("coo-")) listener.onPlaybackStarted(clip.id, startedAt);
-        else if (clip.id != null) playbackLog.execute(() -> {
+        if (clip.id != null) listener.onPlaybackStarted(clip.id, startedAt);
+        if (clip.id != null && !clip.id.startsWith("coo-")) playbackLog.execute(() -> {
             try { api.markSpeechStarted(clip.id, startedAt); }
             catch (IOException failure) { Log.w("DriveCopilotVoice", "Could not record audio start"); }
         });
@@ -518,6 +552,7 @@ final class DriverVoice {
 
     private void finish(Playback clip) {
         if (reply != clip) return;
+        if (clip.prepareDeadline!=null) ui.removeCallbacks(clip.prepareDeadline);
         if (clip.started && !clip.isolated) echoUntil = SystemClock.elapsedRealtime() + 200;
         reply = null;
         if (clip.work != null) clip.work.cancel(true);
@@ -597,6 +632,9 @@ final class DriverVoice {
         volatile boolean started;
         volatile boolean isolated;
         boolean audible;
+        long queuedAt;
+        Runnable prepareDeadline;
+        java.util.function.BooleanSupplier valid = () -> true;
         Future<?> work;
         AudioTrack track;
         AudioFocusRequest focus;

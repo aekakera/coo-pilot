@@ -63,6 +63,7 @@ final class CooPilot implements DriverVoice.Listener {
     private Runnable questionDeadline;
     private Runnable voiceDeadline;
     private String captureToken;
+    private volatile String audibleContext;
     private Action pending;
     private String pendingToken;
     private DriverVoice.State voiceState=DriverVoice.State.IDLE;
@@ -177,7 +178,7 @@ final class CooPilot implements DriverVoice.Listener {
         row.setBackground(ui.shape(ui.surface,24,true));
         row.setPadding(ui.dp(3),ui.dp(3),ui.dp(3),ui.dp(3));
         mic=actionIcon("mic",msg(R.string.driver_speak),true,this::microphone);
-        row.addView(mic,new LayoutParams(ui.dp(44),ui.dp(44)));
+        row.addView(mic,new LayoutParams(ui.dp(48),ui.dp(48)));
         row.addView(input,new LayoutParams(0,-2,1));
         send=actionIcon("up",msg(R.string.driver_send),false,this::typed);
         row.addView(send,controlSize());
@@ -192,7 +193,7 @@ final class CooPilot implements DriverVoice.Listener {
 
     private String idleStatus(){
         if(host.drivingRestricted())return msg(voiceAllowed ? R.string.driver_press_mic : R.string.driver_driving_sah);
-        return msg(voiceAllowed ? R.string.driver_copilot_greeting : R.string.driver_voice_sah_text_only);
+        return msg(voiceAllowed ? R.string.driver_mic_disabled : R.string.driver_voice_sah_text_only);
     }
 
     void driving(boolean restricted){
@@ -232,7 +233,10 @@ final class CooPilot implements DriverVoice.Listener {
     }
     void shiftChanged(){
         String live=host.orderToken();
-        if(pending!=null && !live.equals(pendingToken)){
+        if(audibleContext!=null && !live.equals(audibleContext)){
+            cancelTurn();
+            ready();
+        }else if(pending!=null && !live.equals(pendingToken)){
             cancelTurn();
             bubble(msg(R.string.driver_context_cancelled),false);
             ready();
@@ -243,7 +247,7 @@ final class CooPilot implements DriverVoice.Listener {
     }
 
     private LayoutParams controlSize(){
-        LayoutParams size=new LayoutParams(ui.dp(44),ui.dp(44));
+        LayoutParams size=new LayoutParams(ui.dp(48),ui.dp(48));
         size.setMarginStart(ui.dp(6));
         return size;
     }
@@ -297,7 +301,7 @@ final class CooPilot implements DriverVoice.Listener {
         Runnable replay=canSpeak(answerLanguage) && !id.isEmpty() ? ()->{
             if(host.drivingRestricted() || (!token.isEmpty() && !host.orderToken().equals(token)))return;
             cancelTurn();
-            speakLocal(id,text);
+            speakLocal(id,text,token);
         } : null;
         addBubble(text,false,source,replay);
     }
@@ -310,9 +314,8 @@ final class CooPilot implements DriverVoice.Listener {
         turn.setPadding(ui.dp(11),ui.dp(7),ui.dp(11),ui.dp(7));
         turn.addView(message,new LayoutParams(driver?-2:-1,-2));
         if("Устройство".equals(source))turn.addView(ui.text(msg(R.string.driver_local_data),11,ui.muted,false));
-        else if(source.matches("(?i)(gigachat|qwen)[A-Za-z0-9._:-]{0,56}"))turn.addView(ui.text(source,11,ui.muted,false));
         if(replay!=null)turn.addView(actionIcon("speaker",msg(R.string.driver_voice_retry),false,replay),
-                new LayoutParams(ui.dp(44),ui.dp(44)));
+                new LayoutParams(ui.dp(48),ui.dp(48)));
         LayoutParams size=new LayoutParams(driver?-2:-1,-2);
         size.gravity=driver?Gravity.END:Gravity.START;
         size.setMarginStart(driver?ui.dp(28):0);
@@ -407,12 +410,12 @@ final class CooPilot implements DriverVoice.Listener {
         if(closed || !foreground)return;
         switch(state){
             case IDLE:
-                if(localReply){localReply=false;ready();}
+                if(localReply){localReply=false;audibleContext=null;ready();}
                 else display(idleStatus(),false);
                 break;
             case WAITING_WAKE:
                 automaticCapture=true;
-                display(idleStatus(),false);
+                display(msg(R.string.driver_wait_for_wake,wakeName),false);
                 break;
             case STARTING: display(msg(R.string.driver_start_mic),true);break;
             case SPEAKING: display(msg(R.string.driver_speaking),CooOrb.Mode.SPEAKING);break;
@@ -542,7 +545,7 @@ final class CooPilot implements DriverVoice.Listener {
                 JSONObject response=request.ask(payload);
                 host.runOnUiThread(()->{
                     if(finishQuestion(request,turn)){
-                        logCloud("response",response.optString("provider"),start);
+                        logCloud("response",response.optString("model",response.optString("provider")),start);
                         receive(response,text,token,endedAt,turn);
                     }
                 });
@@ -583,6 +586,7 @@ final class CooPilot implements DriverVoice.Listener {
     private int questionError(Exception error){
         if(!host.hasInternet())return R.string.driver_ai_offline;
         if(error instanceof java.net.SocketTimeoutException)return R.string.driver_ai_timeout;
+        if(error instanceof JSONException)return R.string.driver_ai_response_invalid;
         if(error instanceof CooConnection.ServiceError){
             CooConnection.ServiceError result=(CooConnection.ServiceError)error;
             switch(result.code){
@@ -605,9 +609,8 @@ final class CooPilot implements DriverVoice.Listener {
         }
         String query=localQuery(normalized);
         if(query==null){
-            bubble(msg(unavailableLabel),false);
             if(!host.hasInternet())CooDiagnostics.add(host,"cloud","offline","",null);
-            ready();
+            finish(text,msg(unavailableLabel),endedAt,turn,false,"Связь",null);
         }else finish(text,host.pilotRead(query),endedAt,turn,false,"Устройство",token);
     }
 
@@ -617,6 +620,8 @@ final class CooPilot implements DriverVoice.Listener {
             case "сколько я заработал":case "сколько я заработал за смену":
             case "сменаҕа хас солкуобай":return "earnings";
             case "сколько стоит заказ":case "оцени заказ":case "оценить заказ":
+            case "стоит брать":case "стоит взять этот заказ":case "стоит брать этот заказ":
+            case "этот заказ выгодный":case "выгодно ли брать":
             case "сакааһы сыаналаа":case "бу сакаас хас солкуобай":
                 return "explain";
             default:return null;
@@ -632,7 +637,7 @@ final class CooPilot implements DriverVoice.Listener {
             return;
         }
         fishAvailable=response.optBoolean("voice");
-        String source=response.optString("provider","ИИ");
+        String source=response.optString("model",response.optString("provider",""));
         if(actionProposed){
             Action action=Action.parse(response.optJSONObject("action"));
             if(action==null){
@@ -643,8 +648,7 @@ final class CooPilot implements DriverVoice.Listener {
         }else{
             Object answer=response.opt("answer");
             if(!(answer instanceof String) || ((String)answer).trim().isEmpty() || ((String)answer).length()>MAX_ANSWER){
-                bubble(msg(R.string.driver_ai_unavailable),false);
-                ready();
+                finish(text,msg(R.string.driver_ai_response_invalid),endedAt,turn,false,"Связь",null);
                 return;
             }
             finish(text,((String)answer).trim(),endedAt,turn,fishAvailable,source,contextual?token:"",
@@ -661,7 +665,7 @@ final class CooPilot implements DriverVoice.Listener {
         pending=action;
         pendingToken=token;
         confirmation.setVisibility(host.drivingRestricted()?View.GONE:View.VISIBLE);
-        finish(text,action.confirmation(language),endedAt,turn,fishAvailable,source,null);
+        finish(text,action.confirmation(language),endedAt,turn,fishAvailable,source,token);
     }
 
     private void confirm(boolean accepted,String text,String token,String endedAt){
@@ -672,7 +676,7 @@ final class CooPilot implements DriverVoice.Listener {
         bubble(text,true);
         String reply=!accepted ? msg(R.string.driver_action_cancelled) : !expected.equals(token)
             ? msg(R.string.driver_context_cancelled) : host.pilotAction(action.name,action.price,expected);
-        finish(text,reply,endedAt,generation,fishAvailable,"Команда",expected);
+        finish(text,reply,endedAt,generation,fishAvailable,"Команда",host.orderToken());
     }
 
     private String normalize(String text){
@@ -777,6 +781,7 @@ final class CooPilot implements DriverVoice.Listener {
 
     private void finish(String question,String reply,String end,int turn,boolean fish,String source,String token,String answerLanguage){
         if(turn!=generation)return;
+        String context=token==null?"":token;
         String id="coo-"+UUID.randomUUID();
         appendAnswer(reply,source,id,answerLanguage,token==null?"":token);
         try{
@@ -786,15 +791,18 @@ final class CooPilot implements DriverVoice.Listener {
             if(history.length()>40)history.remove(0);save();
         }catch(JSONException ignored){}
         if(!canSpeak(answerLanguage) || !voiceStore.getBoolean(SPEECH_PREF,true)){ready();return;}
-        if(!fish || reply.length()>180 || voiceStore.getBoolean(ON_DEVICE_VOICE_PREF,true)){speakLocal(id,reply);return;}
+        String spoken=source.equals("Связь") ? reply.split("(?<=[.!?]) ",2)[0] : reply;
+        if(!fish || reply.length()>180 || voiceStore.getBoolean(ON_DEVICE_VOICE_PREF,true)){
+            speakLocal(id,spoken,context);return;
+        }
+        audibleContext=context.isEmpty()?null:context;
         display(msg(R.string.driver_preparing_voice),CooOrb.Mode.THINKING);
         CooConnection.Call playback=server.call();
         call=playback;
         AtomicBoolean started=new AtomicBoolean();
         voiceDeadline=()->{
-            if(started.get() || !finishCloudVoice(playback,turn))return;
-            playback.cancel();
-            speakLocal(id,reply);
+            if(started.get() || !playback.cancelBeforeAudio() || !finishCloudVoice(playback,turn))return;
+            speakLocal(id,spoken,context);
         };
         status.postDelayed(voiceDeadline,CLOUD_VOICE_START_MS);
         task=worker.submit(()->{
@@ -810,13 +818,13 @@ final class CooPilot implements DriverVoice.Listener {
                             display(msg(R.string.driver_speaking_fish),CooOrb.Mode.SPEAKING);
                         }
                     });
-                },orb::voiceLevel);
+                },orb::voiceLevel,()->context.isEmpty() || context.equals(audibleContext));
                 host.runOnUiThread(()->{if(finishCloudVoice(playback,turn))afterSpeech(turn);});
             }catch(Exception failure){
                 host.runOnUiThread(()->{
                     if(!finishCloudVoice(playback,turn))return;
-                    if(started.get() || playback.isCancelled())afterSpeech(turn);
-                    else speakLocal(id,reply);
+                    if(started.get() || playback.audioCommitted() || playback.isCancelled())afterSpeech(turn);
+                    else speakLocal(id,spoken,context);
                 });
             }
         });
@@ -842,14 +850,17 @@ final class CooPilot implements DriverVoice.Listener {
 
     private void afterSpeech(int turn){
         if(turn!=generation)return;
+        audibleContext=null;
         display(idleStatus(),false);
         // Give the speaker output time to clear before arming keyword recognition.
         status.postDelayed(()->{if(turn==generation && !busy)ready();},200);
     }
 
-    private void speakLocal(String id,String reply){
+    private void speakLocal(String id,String reply,String context){
+        if(!context.isEmpty() && !host.orderToken().equals(context)){ready();return;}
+        audibleContext=context.isEmpty()?null:context;
         localReply=true;
-        voice.speakAgain(id,reply);
+        voice.speakAgain(id,reply,()->context.isEmpty() || host.orderToken().equals(context));
     }
 
     private void save(){store.edit().putString("turns",history.toString()).apply();}
@@ -875,6 +886,7 @@ final class CooPilot implements DriverVoice.Listener {
         pendingToken=null;
         confirmation.setVisibility(View.GONE);
         captureToken=null;
+        audibleContext=null;
         automaticCapture=false;
         localReply=false;
         if(task!=null){task.cancel(true);task=null;}

@@ -133,6 +133,9 @@
     <string name="driver_voice_speaker_title">Тэрил саҥата</string>
     <string name="driver_voice_preview">Саҥаны ист</string>
     <string name="driver_driving_mode">Массыынаны ыытыы</string>
+    <string name="driver_driving_detail">Айаҥҥа карта, айан дьайыылара уонна Копилот саҥата хаалаллар.</string>
+    <string name="driver_pilot_mode">Копилот үлэтэ</string>
+    <string name="driver_mode_value">Копилот үлэтэ · %1$s</string>
     <string name="driver_driving_notice">Меныуну арыйарга эбэтэр суруйарга тохтоо.</string>
     <string name="driver_driving_sah">Тохтоотоҥ, онтон чатка суруй. Сахалыы саҥарар кыах суох.</string>
     <string name="driver_help_start">Үлэни хайдах саҕалыыры</string>
@@ -207,6 +210,8 @@
     <string name="driver_recognizing">Истэбин</string>
     <string name="driver_preparing_voice">Саҥаны бэлэмниибин</string>
     <string name="driver_listening">Истэбин</string>
+    <string name="driver_mic_disabled">Микрофон араарыллыбыт</string>
+    <string name="driver_wait_for_wake">«%1$s» диэ</string>
     <string name="driver_thinking">Толкуйдуубун</string>
     <string name="driver_shorter_question">Ыйытыыны кылгастык суруй.</string>
     <string name="driver_question_limit">Сурукка %1$d бэлиэҕэ диэри.</string>
@@ -216,6 +221,7 @@
     <string name="driver_ai_logs_failed">Сурунаал хараллыбата.</string>
     <string name="driver_shift_read_failed">Үлэ туруга аахсыбата.</string>
     <string name="driver_ai_unavailable">Копилот хоруйдаабата. Хат көр.</string>
+    <string name="driver_ai_response_invalid">Сиэрбэр хоруйа өйдөммөт. Ыйытыгы хаттаа.</string>
     <string name="driver_ai_timeout">GigaChat хоруйдаабата. Хат ыйыт.</string>
     <string name="driver_ai_offline">Интэрниэт суох. Сакаас историята уонна үөрэнии үлэлииллэр.</string>
     <string name="driver_action_verify_failed">Дьайыы бэрэбиэркэлэммэтэ. Хатылаа.</string>
@@ -235,7 +241,6 @@
     <string name="driver_ai_status">GigaChat холбоһуга</string>
     <string name="driver_ai_status_check">Холбоһугу көр</string>
     <string name="driver_ai_status_checking">GigaChat бэрэбиэркэлэнэр…</string>
-    <string name="driver_ai_status_ready">GigaChat холбоһуктаах · %1$s</string>
     <string name="driver_ai_status_unconfigured">GigaChat сервергэ туруоруллубатах.</string>
     <string name="driver_ai_status_unavailable">GigaChat холбоһуга суох.</string>
     <string name="driver_profile_report_old_day">Күн</string>
@@ -270,6 +275,9 @@
     <string name="driver_ai_status_no_server">Копилот сервера сатаммат</string>
     <string name="driver_ai_status_slow">Сервер кэмигэр эппиэттээбэтэ</string>
     <string name="driver_ai_status_restricted">Сервергэ киирэр көҥүл наада</string>
+    <string name="driver_ai_access_code">Копилокка киирии куода</string>
+    <string name="driver_ai_enter_code">Куоду киллэр</string>
+    <string name="driver_ai_code_wrong">Киирии куода сыыһа</string>
     <string name="driver_ai_status_invalid_server">Сервери көрөр сатаммата</string>
     <string name="driver_ai_server_hint_check">Аадырыһы көр уонна хат тургут.</string>
     <string name="driver_ai_local_hint">Үлэ сорудахтара тэрилгэ үлэлииллэр.</string>

@@ -17,6 +17,9 @@ public final class CooEndpointRegression {
         equal(demo, CooEndpoint.sessionCookie(Map.of("set-cookie", List.of(local, demo + "; Secure; HttpOnly"))));
         equal(local, CooEndpoint.sessionCookie(Map.of("Set-Cookie", List.of("analytics=ignore", local + "; Path=/"))));
         equal("", CooEndpoint.sessionCookie(Map.of("Set-Cookie", List.of("untrusted=ignore", "drive_access=wrong"))));
+        equal("true", String.valueOf(CooEndpoint.validAccessCookie(demo)));
+        equal("false", String.valueOf(CooEndpoint.validAccessCookie(local)));
+        equal("false", String.valueOf(CooEndpoint.validAccessCookie(demo + "; injected=yes")));
         System.out.println("CooEndpointRegression PASS");
     }
 

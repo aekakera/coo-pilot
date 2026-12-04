@@ -2,6 +2,7 @@ package ru.drivecopilot.mobile;
 
 import android.content.Context;
 import android.content.pm.PackageManager;
+import android.content.SharedPreferences;
 import android.media.*;
 import android.os.Handler;
 import android.os.Looper;
@@ -29,7 +30,10 @@ final class CooConnection implements NativeMapNetwork.Tiles, NativeMapNetwork.Ro
     private static final int RATE=24000;
     private static final String SETTINGS="coo-connection";
     private static final String DEFAULT_ORIGIN="https://drive-copilot.onrender.com";
+    private static final String TICKET="ticket";
+    private static final String TICKET_ORIGIN="ticket-origin";
     private final String origin;
+    private final SharedPreferences settings;
     private final AudioManager audio;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Object sessionLock=new Object();
@@ -37,14 +41,23 @@ final class CooConnection implements NativeMapNetwork.Tiles, NativeMapNetwork.Ro
 
     CooConnection(Context context) {
         audio=context.getSystemService(AudioManager.class);
+        settings=context.getSharedPreferences(SETTINGS,Context.MODE_PRIVATE);
         boolean local=false;
+        String defaultOrigin=DEFAULT_ORIGIN;
         try {
             android.os.Bundle meta=context.getPackageManager().getApplicationInfo(context.getPackageName(),PackageManager.GET_META_DATA).metaData;
-            local=meta!=null && meta.getBoolean("coo.loopback");
+            if(meta!=null){
+                local=meta.getBoolean("coo.loopback");
+                String built=CooEndpoint.normalizeOrigin(meta.getString("coo.origin",""));
+                if(built!=null && !built.isEmpty())defaultOrigin=built;
+            }
         } catch(PackageManager.NameNotFoundException ignored) {}
-        String configured=CooEndpoint.normalizeOrigin(savedOrigin(context));
+        String configured=CooEndpoint.normalizeOrigin(settings.getString("origin",""));
         if(local)origin="http://127.0.0.1:8768";
-        else origin=configured==null || configured.isEmpty()?DEFAULT_ORIGIN:configured;
+        else origin=configured==null || configured.isEmpty()?defaultOrigin:configured;
+        String savedTicket=settings.getString(TICKET,"");
+        if(!local && origin.equals(settings.getString(TICKET_ORIGIN,"")) && CooEndpoint.validAccessCookie(savedTicket))
+            cookie=savedTicket;
     }
 
     Call call(){return new Call();}
@@ -86,7 +99,9 @@ final class CooConnection implements NativeMapNetwork.Tiles, NativeMapNetwork.Ro
     static boolean saveOrigin(Context context,String input){
         String value=CooEndpoint.normalizeOrigin(input);
         if(value==null)return false;
-        context.getSharedPreferences(SETTINGS,Context.MODE_PRIVATE).edit().putString("origin",value).apply();
+        SharedPreferences store=context.getSharedPreferences(SETTINGS,Context.MODE_PRIVATE);
+        if(!value.equals(store.getString("origin","")))
+            store.edit().putString("origin",value).remove(TICKET).remove(TICKET_ORIGIN).apply();
         return true;
     }
 
@@ -180,6 +195,33 @@ final class CooConnection implements NativeMapNetwork.Tiles, NativeMapNetwork.Ro
             if(c!=null)c.disconnect();
         }
 
+        void unlock(String code) throws IOException {
+            if(!origin.startsWith("https://"))throw new IOException("Для кода доступа требуется HTTPS.");
+            byte[] data=("code="+URLEncoder.encode(code,"UTF-8")).getBytes(StandardCharsets.UTF_8);
+            HttpURLConnection c=(HttpURLConnection)new URL(origin+"/access").openConnection();
+            c.setConnectTimeout(2500);
+            c.setReadTimeout(7500);
+            c.setInstanceFollowRedirects(false);
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type","application/x-www-form-urlencoded; charset=UTF-8");
+            c.setFixedLengthStreamingMode(data.length);
+            try {
+                attach(c);
+                try(OutputStream output=c.getOutputStream()){output.write(data);}
+                int status=c.getResponseCode();
+                check();
+                if(status!=303)throw new ServiceError(status,status==401?"access_code":"");
+                String ticket=CooEndpoint.sessionCookie(c.getHeaderFields());
+                if(!CooEndpoint.validAccessCookie(ticket))throw new IOException("Сервер не выдал сеанс доступа.");
+                synchronized(sessionLock){
+                    check();
+                    cookie=ticket;
+                    settings.edit().putString(TICKET_ORIGIN,origin).putString(TICKET,ticket).apply();
+                }
+            } finally {release(c);}
+        }
+
         JSONObject ask(JSONObject body) throws IOException,JSONException {
             try {
                 return read("coo/question", body, 24000);
@@ -189,7 +231,8 @@ final class CooConnection implements NativeMapNetwork.Tiles, NativeMapNetwork.Ro
             JSONObject legacy = read("assistant/question", new JSONObject().put("text", body.getString("text")), 24000);
             // Older servers can answer a question, but cannot propose a native action.
             return new JSONObject().put("answer", legacy.opt("answer"))
-                    .put("provider", "GigaChat").put("voice", false).put("context_bound", false);
+                    .put("provider", legacy.optString("provider", ""))
+                    .put("model", legacy.optString("model", "")).put("voice", false).put("context_bound", false);
         }
 
         JSONObject providerStatus() throws IOException, JSONException {
@@ -216,7 +259,18 @@ final class CooConnection implements NativeMapNetwork.Tiles, NativeMapNetwork.Ro
         }
 
         // Fish returns signed 16-bit mono PCM. Stream it without waiting for the whole clip.
-        void stream(String text,float speed,Started started,DoubleConsumer level) throws IOException,JSONException,InterruptedException {
+        private boolean audibleSamplesSubmitted;
+
+        synchronized boolean audioCommitted() { return audibleSamplesSubmitted; }
+
+        synchronized boolean cancelBeforeAudio() {
+            if (audibleSamplesSubmitted || cancelled) return false;
+            cancel();
+            return true;
+        }
+
+        void stream(String text,float speed,Started started,DoubleConsumer level,
+                    java.util.function.BooleanSupplier current) throws IOException,JSONException,InterruptedException {
             HttpURLConnection c=connect(this,"coo/voice",new JSONObject().put("text",text),true);
             AudioTrack track=null;
             AudioFocusRequest focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
@@ -242,7 +296,7 @@ final class CooConnection implements NativeMapNetwork.Tiles, NativeMapNetwork.Ro
                 if(!focused)throw new IOException("Звук занят другим приложением.");
                 DriverVoice.applySpeed(track, speed);
                 play(track);
-                writeAudio(input,track,started,level);
+                writeAudio(input,track,started,level,current);
             }finally{
                 if(track!=null)release(track);
                 if(focused)audio.abandonAudioFocusRequest(focus);
@@ -250,7 +304,8 @@ final class CooConnection implements NativeMapNetwork.Tiles, NativeMapNetwork.Ro
             }
         }
 
-        private void writeAudio(InputStream input,AudioTrack track,Started started,DoubleConsumer level)
+        private void writeAudio(InputStream input,AudioTrack track,Started started,DoubleConsumer level,
+                                java.util.function.BooleanSupplier current)
                 throws IOException,InterruptedException {
             AtomicBoolean heard=new AtomicBoolean();
             Runnable notifyStarted=()->{if(heard.compareAndSet(false,true))started.run();};
@@ -278,8 +333,13 @@ final class CooConnection implements NativeMapNetwork.Tiles, NativeMapNetwork.Ro
                     level.accept(Math.sqrt(square/(length/2))/32768);
                 }
                 for(int pos=0;pos<length;){
-                    check();
-                    int count=track.write(buf,pos,length-pos,AudioTrack.WRITE_NON_BLOCKING);
+                    int count;
+                    synchronized(this){
+                        check();
+                        if(!current.getAsBoolean())throw new IOException("Заказ изменился до озвучивания.");
+                        count=track.write(buf,pos,length-pos,AudioTrack.WRITE_NON_BLOCKING);
+                        if(count>0 && onset>0 && frames+count/2>=onset)audibleSamplesSubmitted=true;
+                    }
                     if(count<0)throw new IOException("Ошибка звука.");
                     if(count==0){Thread.sleep(8);continue;}
                     pos+=count;
