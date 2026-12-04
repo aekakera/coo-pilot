@@ -236,6 +236,10 @@ final class DriverUi {
         item.addView(icon(symbol,color),new LinearLayout.LayoutParams(dp(20),dp(20)));
         TextView label=text(title,12,color,true);
         label.setGravity(Gravity.CENTER);
+        label.setMaxLines(1);
+        int nominal=Math.round(label.getTextSize());
+        label.setAutoSizeTextTypeUniformWithConfiguration(Math.max(1,nominal*2/3),nominal,1,
+                android.util.TypedValue.COMPLEX_UNIT_PX);
         label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         add(item,label,3);
         item.setContentDescription(title);

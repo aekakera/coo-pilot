@@ -125,7 +125,7 @@ export default function DemoSceneEditor({ scene, updateScene }: { scene: SceneSt
   if (!draft || !saved) return <div className="studio-loading" role="status">{error || 'Открываем редактор сцены…'}{error && <button onClick={load}>{t("Повторить")}</button>}</div>
   const selection = draft.orders.find(order => order.id === expanded) ?? draft.orders[0]
   return <div className="scene-studio">
-    <header className="studio-top"><div><span>Drive Copilot</span><h1>{t("Редактор сценария")}</h1></div><a href="/app">{t("Открыть симуляцию")}</a></header>
+    <header className="studio-top"><div><span>coo-pilot</span><h1>{t("Редактор сценария")}</h1></div><a href="/app">{t("Открыть симуляцию")}</a></header>
     <main className="studio-layout">
       <aside className="studio-tools studio-settings" aria-label={t("Параметры сцены")}>
         <section><h2>{t("Параметры")}</h2><div className="studio-fields">{parameters.map(([key, label, min, max]) =>

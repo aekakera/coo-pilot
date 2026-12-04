@@ -34,6 +34,9 @@ from .finance_api import make_router as make_finance_router
 from .http_access import same_origin
 from .map_api import TwoGisMaps, make_router as make_map_router
 from .rules import Rules
+from .semifinal_api import COMMON_REPLIES, local as semifinal_local, make_router as make_semifinal_router
+from .semifinal_case import CaseCatalog
+from .semifinal_run import Journal, Runs
 from .simulator import Replay, real_time
 
 load_dotenv(ROOT / ".env")
@@ -124,9 +127,19 @@ def validate_real(value):
         raise HTTPException(422, "Некорректная метка фактического времени речи.") from exc
 
 
-def create_app(location: Path | None = None, *, demo_only: bool = False, agent_provider=ENV_AGENT_PROVIDER):
+def create_app(location: Path | None = None, *, demo_only: bool = False, agent_provider=ENV_AGENT_PROVIDER,
+               semifinal: bool | None = None):
     sessions: OrderedDict[str, Replay] = OrderedDict()
     lock = RLock()
+    semifinal = not demo_only and (semifinal if semifinal is not None else os.getenv("DRIVE_SEMIFINAL") == "1")
+
+    async def warm_voice(app):
+        if not semifinal:
+            await ai.prewarm()
+            return
+        if os.getenv("DRIVE_SEMIFINAL_COLD") != "1":
+            await ai.prewarm(COMMON_REPLIES)
+            app.state.semifinal_ready = True
 
     async def monitor_agent(core):
         while True:
@@ -139,6 +152,9 @@ def create_app(location: Path | None = None, *, demo_only: bool = False, agent_p
     @asynccontextmanager
     async def lifespan(app):
         app.state.store = Store(location or store_path())
+        if semifinal:
+            app.state.semifinal = Runs(Journal(app.state.store), CaseCatalog(app.state.store))
+            app.state.semifinal_ready = False
         app.state.store.import_data(ROOT / "data" / "demo", "Учебная смена", demo=True)
         dataset = "" if demo_only else os.getenv("DRIVE_CASE_DATASET", "").strip()
         shift_id = "" if demo_only else os.getenv("DRIVE_CASE_SHIFT", "").strip()
@@ -155,6 +171,8 @@ def create_app(location: Path | None = None, *, demo_only: bool = False, agent_p
         app.state.coo_limits = CooRequestLimits()
         app.state.agent_setup_error = None
         provider = agent_provider
+        if provider is ENV_AGENT_PROVIDER and semifinal:
+            provider = None
         if provider is ENV_AGENT_PROVIDER:
             try:
                 provider = GigaChatProvider.from_env()
@@ -164,7 +182,7 @@ def create_app(location: Path | None = None, *, demo_only: bool = False, agent_p
                 LOG.warning("Driver agent settings: %s", exc.code)
         app.state.agent = AgentCore(provider, lock, sessions.get, project)
         monitor = asyncio.create_task(monitor_agent(app.state.agent))
-        warmup = asyncio.create_task(ai.prewarm())
+        warmup = asyncio.create_task(warm_voice(app))
         try:
             yield
         finally:
@@ -183,6 +201,8 @@ def create_app(location: Path | None = None, *, demo_only: bool = False, agent_p
     app = FastAPI(title="Drive Copilot", lifespan=lifespan)
 
     app.include_router(coo_router)
+    if semifinal:
+        app.include_router(make_semifinal_router())
 
     def replay_for(request, response):
         key = request.cookies.get(COOKIE)
@@ -222,7 +242,7 @@ def create_app(location: Path | None = None, *, demo_only: bool = False, agent_p
             if apk.suffix.lower() != ".apk" or not apk.is_file():
                 raise HTTPException(503, "Файл Android сейчас недоступен.")
             return FileResponse(apk, media_type="application/vnd.android.package-archive", filename=apk.name)
-        return RedirectResponse("https://github.com/aekakera/drive-copilot/releases/latest/download/DriveCopilot.apk")
+        return RedirectResponse("https://github.com/aekakera/coo-pilot/releases/latest/download/DriveCopilot.apk")
 
     @app.get("/api/model")
     async def model_connection():
@@ -554,6 +574,13 @@ def create_app(location: Path | None = None, *, demo_only: bool = False, agent_p
             return
 
     if DIST.is_dir():
+        if semifinal:
+            @app.get("/semifinal", include_in_schema=False)
+            def semifinal_page(request: Request):
+                if not semifinal_local(request):
+                    raise HTTPException(403)
+                return FileResponse(DIST / "index.html", headers={"Cache-Control": "no-store"})
+
         @app.get("/", include_in_schema=False)
         @app.get("/app", include_in_schema=False)
         @app.get("/app/", include_in_schema=False)

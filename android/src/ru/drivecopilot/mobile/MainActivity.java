@@ -64,6 +64,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private final Runnable pollTask = this::refresh;
     private final LinkedHashSet<String> speechIds = new LinkedHashSet<>();
+    private final LinkedHashSet<String> requestedSpeech = new LinkedHashSet<>();
     private final LocationListener locationListener = new LocationListener() {
         @Override public void onLocationChanged(Location location) { receiveLocation(location); }
         @Override public void onProviderEnabled(String provider) {}
@@ -146,6 +147,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         online = false;
         reply = caption = captionTitle = connectionError = "";
         speechIds.clear();
+        requestedSpeech.clear();
         build();
         if (foreground) refresh();
     }
@@ -257,21 +259,25 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
                 }
             }, 350);
         }
-        if (foreground && !sceneScreen() && canAnnounce()) {
-            JSONArray available = array(projection, "speech");
-            JSONObject latest = null;
-            for (int i = 0; i < available.length(); i++) {
-                JSONObject item = available.optJSONObject(i);
-                if (item == null || speechIds.contains(item.optString("id"))) continue;
-                if (latest != null) rememberSpeech(latest.optString("id"));
-                latest = item;
-            }
-            speak(latest);
-        }
+        if (foreground && !sceneScreen()) speakNext(array(projection, "speech"));
     }
 
     private boolean canAnnounce() {
-        return voiceState == DriverVoice.State.IDLE || voiceState == DriverVoice.State.WAITING_WAKE || voiceState == DriverVoice.State.LISTENING;
+        return !voice.hasPlayback() && (voiceState == DriverVoice.State.IDLE
+                || voiceState == DriverVoice.State.WAITING_WAKE || voiceState == DriverVoice.State.LISTENING);
+    }
+
+    private void speakNext(JSONArray available) {
+        if (pending || !canAnnounce() || !sound) return;
+        for (int i = 0; i < available.length(); i++) {
+            JSONObject item = available.optJSONObject(i);
+            if (item == null) continue;
+            String id = item.optString("id");
+            if (!id.isEmpty() && !speechIds.contains(id) && !requestedSpeech.contains(id)) {
+                speak(item);
+                break;
+            }
+        }
     }
 
     private boolean sceneScreen() {
@@ -293,7 +299,7 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         }
         if (foreground && sceneScreen() && canAnnounce()) {
             JSONArray speech = array(projection, "speech");
-            if (speech.length() > 0) speak(speech.optJSONObject(speech.length() - 1));
+            if (speech.length() > 0) speakNext(speech);
         }
     }
 
@@ -363,10 +369,13 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
     private void speak(JSONObject speech) {
         if (speech == null) return;
         String id = speech.optString("id"), text = speech.optString("text");
-        if (id.isEmpty() || !speechIds.add(id)) return;
-        rememberSpeech(id);
-        if (sound && foreground && !text.isEmpty()) voice.speak(id, text);
+        if (!sound || !foreground || text.isEmpty() || id.isEmpty() || speechIds.contains(id)
+                || !requestedSpeech.add(id)) return;
+        if (requestedSpeech.size() > 512) requestedSpeech.remove(requestedSpeech.iterator().next());
+        voice.speak(id, text);
     }
+
+    @Override public void onPlaybackStarted(String id,String time) { rememberSpeech(id); }
 
     private void command(String text, String target, String endedAt) {
         if (destroyed || pending) {
@@ -397,6 +406,8 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         if (action.equals("restart")) {
             reply = "";
             caption = "";
+            speechIds.clear();
+            requestedSpeech.clear();
             updateVoiceView();
         }
         request(client -> client.playback(action, speed), this::applyState, true);
@@ -1591,6 +1602,8 @@ public final class MainActivity extends Activity implements DriverVoice.Listener
         String theme = preferences.getString("theme", "light");
         setting("Оформление", "system".equals(theme) ? "Как в системе" : dark ? "Тёмное" : "Светлое", this::themeDialog);
         setting("Источник смены", api.isLocal() ? "На устройстве" : "Сервер", this::serverDialog);
+        if (api.isLocal()) setting("Полуфинал Drivee","10 минут, 1×",
+                () -> startActivity(new Intent(this,CompetitionActivity.class)));
         if (api.isLocal()) setting("Ключ карты 2ГИС", api.hasMapKey() ? "Подключён" : "Добавить", this::mapKeyDialog);
     }
 

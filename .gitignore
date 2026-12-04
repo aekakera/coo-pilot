@@ -16,6 +16,14 @@ frontend/dist/
 *.log
 *.pdf
 *.zip
+*.apk
+*.idsig
+*.jks
+*.keystore
+*.pptx
+*.onnx
+*.gguf
 *.csv
 !data/demo/*.csv
+!data/rehearsal/*.csv
 /data_case/

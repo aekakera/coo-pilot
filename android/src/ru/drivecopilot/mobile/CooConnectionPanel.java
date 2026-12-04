@@ -17,14 +17,14 @@ final class CooConnectionPanel extends LinearLayout {
     enum State { CHECKING, READY, FAILED }
 
     private final DriverUi ui;
-    private final TextView title, detail, origin, dot, check, save, reset, validation;
+    private final TextView title, detail, origin, dot, check, access, save, reset, validation;
     private final EditText address;
     private final ProgressBar progress;
     private String saved;
 
     CooConnectionPanel(Context context, DriverUi ui, String saved, String effectiveOrigin,
                        Consumer<CooConnectionPanel> checkConnection, BiConsumer<CooConnectionPanel,String> saveOrigin,
-                       Runnable exportJournal) {
+                       Consumer<CooConnectionPanel> enterCode, Runnable exportJournal) {
         super(context);
         this.ui=ui;
         this.saved=saved;
@@ -55,6 +55,9 @@ final class CooConnectionPanel extends LinearLayout {
         if(local)ui.add(connection,ui.text(ui.msg(R.string.driver_ai_local_server),13,ui.muted,false),6);
         check=ui.button(ui.msg(R.string.driver_ai_status_check),false,()->checkConnection.accept(this));
         ui.add(connection,check,16);
+        access=ui.button(ui.msg(R.string.driver_ai_enter_code),true,()->enterCode.accept(this));
+        access.setVisibility(GONE);
+        ui.add(connection,access,8);
         addView(connection);
 
         LinearLayout form=ui.card(ui.surface);
@@ -100,9 +103,12 @@ final class CooConnectionPanel extends LinearLayout {
         boolean checking=state==State.CHECKING;
         dot.setTextColor(state==State.READY?ui.accentInk:state==State.FAILED?ui.danger:ui.muted);
         progress.setVisibility(checking?VISIBLE:GONE);
+        access.setVisibility(GONE);
         check.setEnabled(!checking);
         check.setAlpha(checking?.55f:1f);
     }
+
+    void offerCode() { access.setVisibility(VISIBLE); }
 
     void serverSaved(String value,String effectiveOrigin) {
         saved=value;
