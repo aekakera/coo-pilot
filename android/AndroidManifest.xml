@@ -11,7 +11,7 @@
   <queries>
     <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
   </queries>
-  <application android:label="Drive Copilot" android:allowBackup="false" android:usesCleartextTraffic="false" android:icon="@drawable/launcher" android:theme="@style/AppTheme">
+  <application android:label="coo-pilot" android:allowBackup="false" android:usesCleartextTraffic="false" android:icon="@drawable/launcher" android:theme="@style/AppTheme">
     <receiver android:name=".DriverOfferReceiver" android:exported="false" />
     <activity android:name=".MainActivity" android:exported="false" />
     <activity android:name=".CompetitionActivity" android:exported="false" android:configChanges="orientation|screenSize" />

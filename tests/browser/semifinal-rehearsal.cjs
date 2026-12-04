@@ -234,12 +234,26 @@ async function main() {
     })
     await page.setRequestInterception(true)
     await Promise.all([page.goto(origin + '/semifinal'), audio.goto(origin + '/semifinal')])
+    await page.bringToFront()
+    if (process.env.DRIVE_REHEARSAL_IMPORT) {
+      await page.waitForFunction(() => !document.querySelector('.semi-setup select')?.disabled &&
+        document.querySelector('.semi-setup select')?.options.length > 0, { timeout: 10000, polling: 120 })
+      const input = await page.$('input[aria-label="Импорт ZIP или CSV"]')
+      const imported = page.waitForResponse(response => response.url().endsWith('/api/semifinal/import'))
+      await input.uploadFile(process.env.DRIVE_REHEARSAL_IMPORT)
+      const response = await imported
+      assert(response.ok(), `Import failed: HTTP ${response.status()}`)
+      const { sources } = await response.json()
+      assert(sources.length && !sources[0].training, 'Expected one or more imported shifts')
+      await page.waitForFunction(() => document.querySelector('.semi-setup select')?.selectedOptions[0]
+        ?.textContent.includes('Импортированная'), { timeout: 10000, polling: 120 })
+      console.log(JSON.stringify({ kind: 'import', shifts: sources.map(source => source.shift) }))
+    }
     console.log('Opening physical audio devices')
     const hardware = virtual ? { input: { label: 'virtual' }, output: { label: 'muted Edge' } } : await warmAudio(page)
     if (!cold) await page.waitForFunction(async () => (await (await fetch('/api/semifinal')).json()).ready, { timeout: 20000, polling: 300 })
     if (!virtual) await startAcousticTrace(audio, (await warmAudio(audio)).input.id)
     console.log('Checking microphone and speakers on the stand')
-    await page.bringToFront()
     await click(page, 'Микрофон')
     if (!virtual) {
       console.log('The browser microphone was requested')

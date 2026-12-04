@@ -36,7 +36,7 @@ final class NativeMapNetwork {
         Road route(Point from, Point to) throws IOException, JSONException;
     }
 
-    private static final String USER_AGENT = "DriveCopilot-Android (+https://github.com/aekakera/drive-copilot)";
+    private static final String USER_AGENT = "coo-pilot-Android (+https://github.com/aekakera/coo-pilot)";
     private static final String TILES = "https://tile.openstreetmap.org";
     private static final String ROUTER = "https://routing.openstreetmap.de/routed-car/route/v1/driving/";
     private static final long ROUTE_INTERVAL_MS = 1100;

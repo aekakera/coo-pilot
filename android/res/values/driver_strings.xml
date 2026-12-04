@@ -297,7 +297,6 @@
     <string name="driver_ai_status">Подключение GigaChat</string>
     <string name="driver_ai_status_check">Проверить подключение</string>
     <string name="driver_ai_status_checking">Проверяем GigaChat…</string>
-    <string name="driver_ai_status_ready">GigaChat доступен · %1$s</string>
     <string name="driver_ai_status_unconfigured">GigaChat не настроен на сервере.</string>
     <string name="driver_ai_status_auth_error">Серверу нужно обновить доступ к GigaChat.</string>
     <string name="driver_ai_status_model_error">Настроенная модель GigaChat недоступна.</string>
@@ -312,6 +311,9 @@
     <string name="driver_ai_status_no_server">Сервер Копилота недоступен</string>
     <string name="driver_ai_status_slow">Сервер не ответил вовремя</string>
     <string name="driver_ai_status_restricted">Сервер требует доступ</string>
+    <string name="driver_ai_access_code">Код доступа к Копилоту</string>
+    <string name="driver_ai_enter_code">Ввести код доступа</string>
+    <string name="driver_ai_code_wrong">Код доступа не подошёл</string>
     <string name="driver_ai_status_invalid_server">Не удалось проверить сервер</string>
     <string name="driver_ai_server_hint_check">Проверьте адрес и повторите проверку.</string>
     <string name="driver_ai_local_hint">Команды смены доступны на устройстве.</string>

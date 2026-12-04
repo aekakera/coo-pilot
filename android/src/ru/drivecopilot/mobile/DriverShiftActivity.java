@@ -1599,9 +1599,38 @@ public final class DriverShiftActivity extends Activity implements LocationListe
     private void connectionSettings() {
         LinearLayout body = page(msg(R.string.driver_ai_status),this::settings);
         CooConnectionPanel panel=new CooConnectionPanel(this,ui,CooConnection.savedOrigin(this),
-            assistantServer().activeOrigin(),this::checkConnection,this::saveConnection,this::downloadDiagnostics);
+            assistantServer().activeOrigin(),this::checkConnection,this::saveConnection,this::enterConnectionCode,
+            this::downloadDiagnostics);
         body.addView(panel);
         checkConnection(panel);
+    }
+
+    private void enterConnectionCode(CooConnectionPanel panel) {
+        EditText code=new EditText(this);
+        code.setSingleLine(true);
+        code.setTextDirection(View.TEXT_DIRECTION_LTR);
+        code.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        code.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(128)});
+        code.setHint(R.string.driver_ai_access_code);
+        code.setContentDescription(msg(R.string.driver_ai_access_code));
+        ui.styleInput(code);
+        LinearLayout form=ui.column();
+        ui.pad(form,16);
+        form.addView(code);
+        AlertDialog prompt=dialog().setTitle(msg(R.string.driver_ai_access_code)).setView(form)
+            .setNegativeButton(msg(R.string.driver_cancel),null).setPositiveButton(msg(R.string.driver_confirm),null)
+            .create();
+        prompt.show();
+        prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String value=code.getText().toString().trim();
+            if(value.isEmpty()){
+                code.setError(msg(R.string.driver_ai_access_code));
+                return;
+            }
+            code.setText("");
+            prompt.dismiss();
+            checkConnection(panel,value);
+        });
     }
 
     private void saveConnection(CooConnectionPanel panel,String origin) {
@@ -1647,13 +1676,18 @@ public final class DriverShiftActivity extends Activity implements LocationListe
     }
 
     private void checkConnection(CooConnectionPanel panel) {
+        checkConnection(panel,null);
+    }
+
+    private void checkConnection(CooConnectionPanel panel,String code) {
         cancelConnectionCheck();
         if(getSystemService(ConnectivityManager.class).getActiveNetwork()==null) {
             panel.show(CooConnectionPanel.State.FAILED,msg(R.string.driver_no_connection),msg(R.string.driver_ai_local_hint));
             return;
         }
         panel.show(CooConnectionPanel.State.CHECKING,msg(R.string.driver_ai_status_checking),"");
-        CooConnection.Call call=assistantServer().call();
+        CooConnection server=assistantServer();
+        CooConnection.Call call=server.call();
         connectionCheck=call;
         long start=android.os.SystemClock.elapsedRealtime();
         connectionCheckDeadline=()->{
@@ -1665,15 +1699,16 @@ public final class DriverShiftActivity extends Activity implements LocationListe
         clock.postDelayed(connectionCheckDeadline,9000);
         new Thread(()->{
             try {
+                if(code!=null)call.unlock(code);
                 JSONObject health=call.providerStatus();
                 runOnUiThread(()->{
                     if(!finishConnectionCheck(panel,call))return;
                     String model=health.optString("model","");
-                    if(!model.matches("[A-Za-z0-9][A-Za-z0-9_.:/+-]{0,100}"))model="GigaChat";
+                    if(!model.matches("[A-Za-z0-9][A-Za-z0-9_.:/+-]{0,100}"))model="";
                     CooDiagnostics.add(this,"connection",health.optString("status","unknown"),model,
                         android.os.SystemClock.elapsedRealtime()-start);
                     if("ready".equals(health.optString("status"))){
-                        panel.show(CooConnectionPanel.State.READY,msg(R.string.driver_ai_ready_title),model);
+                        panel.show(CooConnectionPanel.State.READY,msg(R.string.driver_ai_ready_title),"");
                     }else{
                         panel.show(CooConnectionPanel.State.FAILED,connectionText(health),msg(R.string.driver_ai_local_hint));
                     }
@@ -1686,9 +1721,22 @@ public final class DriverShiftActivity extends Activity implements LocationListe
                     if(failure instanceof javax.net.ssl.SSLException || failure instanceof JSONException){
                         panel.show(CooConnectionPanel.State.FAILED,msg(R.string.driver_ai_status_invalid_server),
                             msg(R.string.driver_ai_server_hint_check));
-                    }else if(failure instanceof CooConnection.ServiceError &&
-                            (((CooConnection.ServiceError)failure).status==401 || ((CooConnection.ServiceError)failure).status==403)){
-                        panel.show(CooConnectionPanel.State.FAILED,msg(R.string.driver_ai_status_restricted),msg(R.string.driver_ai_local_hint));
+                    }else if(failure instanceof CooConnection.ServiceError){
+                        CooConnection.ServiceError service=(CooConnection.ServiceError)failure;
+                        if(service.status==401 && server.activeOrigin().startsWith("https://") &&
+                                (service.code.isEmpty() || "access_code".equals(service.code))){
+                            int title=code==null?R.string.driver_ai_status_restricted:R.string.driver_ai_code_wrong;
+                            panel.show(CooConnectionPanel.State.FAILED,msg(title),"");
+                            panel.offerCode();
+                        }else if(service.status==401 || service.status==403){
+                            panel.show(CooConnectionPanel.State.FAILED,msg(R.string.driver_ai_status_restricted),
+                                msg(R.string.driver_ai_local_hint));
+                        }else if(service.status==429){
+                            panel.show(CooConnectionPanel.State.FAILED,msg(R.string.driver_ai_overloaded),"");
+                        }else{
+                            panel.show(CooConnectionPanel.State.FAILED,msg(R.string.driver_ai_status_no_server),
+                                msg(R.string.driver_ai_server_hint_check));
+                        }
                     }else{
                         panel.show(CooConnectionPanel.State.FAILED,msg(R.string.driver_ai_status_no_server),
                             msg(R.string.driver_ai_server_hint_check));

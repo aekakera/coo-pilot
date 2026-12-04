@@ -150,7 +150,7 @@ export default function Semifinal() {
   return <main className="semifinal" data-stage={run?.phase ?? 'setup'}>
     <header className="semi-header">
       <span className="semi-logo"><Icon name="brand" size={22}/></span>
-      <span>Drive Copilot</span>
+      <span>coo-pilot</span>
       <span className="semi-header-context">HACK-the-ICE · Drivee</span>
       <span className="semi-stage"><i data-active={Boolean(runningId)}/>{stage}</span>
     </header>

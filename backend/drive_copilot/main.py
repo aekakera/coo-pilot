@@ -242,7 +242,7 @@ def create_app(location: Path | None = None, *, demo_only: bool = False, agent_p
             if apk.suffix.lower() != ".apk" or not apk.is_file():
                 raise HTTPException(503, "Файл Android сейчас недоступен.")
             return FileResponse(apk, media_type="application/vnd.android.package-archive", filename=apk.name)
-        return RedirectResponse("https://github.com/aekakera/drive-copilot/releases/latest/download/DriveCopilot.apk")
+        return RedirectResponse("https://github.com/aekakera/coo-pilot/releases/latest/download/DriveCopilot.apk")
 
     @app.get("/api/model")
     async def model_connection():

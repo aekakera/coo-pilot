@@ -314,7 +314,6 @@ final class CooPilot implements DriverVoice.Listener {
         turn.setPadding(ui.dp(11),ui.dp(7),ui.dp(11),ui.dp(7));
         turn.addView(message,new LayoutParams(driver?-2:-1,-2));
         if("Устройство".equals(source))turn.addView(ui.text(msg(R.string.driver_local_data),11,ui.muted,false));
-        else if(source.matches("(?i)(gigachat|qwen)[A-Za-z0-9._:-]{0,56}"))turn.addView(ui.text(source,11,ui.muted,false));
         if(replay!=null)turn.addView(actionIcon("speaker",msg(R.string.driver_voice_retry),false,replay),
                 new LayoutParams(ui.dp(48),ui.dp(48)));
         LayoutParams size=new LayoutParams(driver?-2:-1,-2);

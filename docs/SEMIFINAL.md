@@ -1,5 +1,17 @@
 # Веб-стенд для полуфинала Drivee
 
+## Переносимый архив для Windows
+
+Распакуйте `Drive-Copilot-Demo-Windows-x64.zip` в доступную для записи папку и запустите `START-DRIVE-COPILOT.cmd`. Стенд откроется в Edge или Chrome на `http://127.0.0.1:8828/semifinal`. В архив входят интерпретатор Python, зависимости, обе голосовые модели и тренировочная смена 0771. Микрофон, динамики, браузер и Windows x64 нужны на компьютере проверяющего. Ведение прогона и экспорт работают локально.
+
+Команда упаковки после `npm run build` из `frontend`. Используйте виртуальное окружение проекта с CPython 3.13.16 x64, зависимостями голоса и `packaging`. Для `--runtime` нужен [официальный встраиваемый CPython](https://www.python.org/downloads/release/python-31316/). В каталоге `--models` требуются две распакованные модели и `Supertonic-3-OpenRAIL-M.txt` из [репозитория весов Supertonic 3](https://huggingface.co/Supertone/supertonic-3).
+
+```powershell
+.venv/Scripts/python.exe scripts/build-windows-demo.py --runtime .runtime/python-3.13.16-embed-amd64.zip --models .runtime/models --out .runtime/Drive-Copilot-Demo-Windows-x64.zip
+```
+
+Стенд сохраняет данные прогона и загруженные смены в папке `state` рядом с файлом запуска. После сбоя запустите его из той же папки и вернитесь к странице из того же профиля браузера. Для передачи проверяющему используйте исходный архив.
+
 ## Запуск
 
 Нужны Windows, PowerShell 7, Python 3.13, Node.js 24 и Chromium или Edge. Распакуйте две модели из релизов sherpa-onnx в `.runtime/models` либо передайте скрипту каталог с моделями через `-Models`.
